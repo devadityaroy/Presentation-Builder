@@ -1,0 +1,166 @@
+.story h1 {
+  font:
+    400 clamp(42px, 5vw, 68px)/1.05 "Instrument Serif",
+    serif;
+  letter-spacing: -0.035em;
+}
+.story > p {
+  font-size: 18px;
+  max-width: 780px;
+}
+.story .draft aside {
+  max-height: calc(100vh - 90px);
+  overflow: auto;
+}
+.story .draft article {
+  padding: 20px 24px;
+}
+.story details,
+.inspector details {
+  padding: 3px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+.story summary,
+.inspector summary {
+  font-size: 13px;
+  justify-content: start;
+  padding: 9px 0;
+}
+.story details img,
+.passages img {
+  max-height: 240px;
+}
+.story .draft article input[type="checkbox"] {
+  width: auto;
+}
+.story .draft article .evidence-view input[type="search"] {
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+  font-weight: 500;
+}
+.evidence-view {
+  display: grid;
+  grid-template-columns: 0.85fr 1.15fr;
+  gap: 32px;
+}
+.evidence-view > div {
+  max-height: 73vh;
+  overflow: auto;
+  padding: 0 14px 12px 0;
+}
+.passages > div,
+.claim {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.passages p {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.claim label {
+  font-weight: 600;
+  color: var(--txt);
+}
+.inspector .issue {
+  font-weight: 550;
+  text-align: left;
+  color: var(--error);
+  font-size: 13px;
+}
+.tools .qa-flag,
+.tools .qa-pass {
+  color: var(--accent);
+  font-size: 12px;
+}
+.tools .qa-pass {
+  color: var(--success);
+}
+@media (max-width: 840px) {
+  .evidence-view {
+    grid-template-columns: 1fr;
+  }
+  .evidence-view > div {
+    max-height: 38vh;
+  }
+  .story .draft aside {
+    max-height: none;
+  }
+}
+.analysis-badge {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 680;
+  background: var(--soft);
+  color: var(--txt);
+  padding: 8px 14px;
+  border-radius: 9px;
+}
+.story .passages,
+.inspector .passages {
+  max-height: 310px;
+  overflow: auto;
+}
+.plan-list {
+  max-height: 53vh;
+  overflow: auto;
+  min-width: 0;
+  border: 0;
+  margin: 16px 0 0;
+  padding: 0 8px 0 0;
+}
+.plan-entry,
+.field-result {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.plan-entry p {
+  margin: 5px 0 0 34px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--sub);
+}
+.plan-entry .row select {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.plan-entry .row button {
+  padding: 6px;
+}
+.plan-entry [aria-pressed="true"] {
+  background: var(--txt);
+  color: var(--bg);
+}
+.plan-controls {
+  flex-wrap: wrap;
+}
+.plan-controls label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+}
+.plan-controls input[type="number"] {
+  width: 82px;
+}
+.field-result h3 {
+  margin: 6px 0;
+}
+.rail .add {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.story .coverage {
+  margin-top: 16px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+.story .coverage p {
+  margin: 6px 0;
+  font-size: 14px;
+}

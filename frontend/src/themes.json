@@ -1,0 +1,758 @@
+[
+  {
+    "name": "Summit",
+    "category": "Business",
+    "title": "Into the wild",
+    "image": "peak",
+    "layout": "photo",
+    "paper": "#efefe9",
+    "text": "#132521",
+    "accent": "#0c775c",
+    "font": "serif",
+    "palette": [
+      "#0c775c",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Forma",
+    "category": "Creative",
+    "title": "Form & Field",
+    "image": "facade",
+    "layout": "split",
+    "paper": "#e5e2db",
+    "text": "#20251c",
+    "accent": "#ef5026",
+    "font": "sans",
+    "palette": [
+      "#ef5026",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Pulse",
+    "category": "Startup",
+    "title": "Future forms",
+    "image": "abstract",
+    "layout": "orbit",
+    "paper": "#c8baff",
+    "text": "#201739",
+    "accent": "#593cd7",
+    "font": "sans",
+    "palette": [
+      "#593cd7",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Citrus",
+    "category": "Creative",
+    "title": "Fresh thinking",
+    "image": "orange",
+    "layout": "poster",
+    "paper": "#ff612c",
+    "text": "#27150c",
+    "accent": "#8e2200",
+    "font": "sans",
+    "palette": [
+      "#8e2200",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Canopy",
+    "category": "Business",
+    "title": "Growth report",
+    "image": "forest",
+    "layout": "arch",
+    "paper": "#163e32",
+    "text": "#eff8c7",
+    "accent": "#c8ec77",
+    "font": "serif",
+    "palette": [
+      "#c8ec77",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Ledger",
+    "category": "Business",
+    "title": "Annual review",
+    "image": "glass",
+    "layout": "split",
+    "paper": "#172846",
+    "text": "#ffffff",
+    "accent": "#8fc5ff",
+    "font": "sans",
+    "palette": [
+      "#8fc5ff",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Foundry",
+    "category": "Business",
+    "title": "Studio strategy",
+    "image": "office",
+    "layout": "poster",
+    "paper": "#ece9df",
+    "text": "#1b2024",
+    "accent": "#af3823",
+    "font": "serif",
+    "palette": [
+      "#af3823",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Nordic",
+    "category": "Business",
+    "title": "Market outlook",
+    "image": "sea",
+    "layout": "horizon",
+    "paper": "#d8eaf0",
+    "text": "#102b3d",
+    "accent": "#004c83",
+    "font": "sans",
+    "palette": [
+      "#004c83",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Seed",
+    "category": "Startup",
+    "title": "The seed round",
+    "image": "leaf",
+    "layout": "arch",
+    "paper": "#e0f6a2",
+    "text": "#172b16",
+    "accent": "#2d5922",
+    "font": "sans",
+    "palette": [
+      "#2d5922",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Relay",
+    "category": "Startup",
+    "title": "Next frontier",
+    "image": "city",
+    "layout": "photo",
+    "paper": "#242533",
+    "text": "#fdfdfb",
+    "accent": "#f5ad5e",
+    "font": "sans",
+    "palette": [
+      "#f5ad5e",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Tempo",
+    "category": "Startup",
+    "title": "A better pitch",
+    "image": "wave",
+    "layout": "stripe",
+    "paper": "#ffdd63",
+    "text": "#251827",
+    "accent": "#853521",
+    "font": "sans",
+    "palette": [
+      "#853521",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Atlas",
+    "category": "Academic",
+    "title": "Field studies",
+    "image": "field",
+    "layout": "horizon",
+    "paper": "#ede7d6",
+    "text": "#2f362b",
+    "accent": "#386242",
+    "font": "serif",
+    "palette": [
+      "#386242",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Folio",
+    "category": "Academic",
+    "title": "Research notes",
+    "image": "books",
+    "layout": "split",
+    "paper": "#621e2e",
+    "text": "#fff4df",
+    "accent": "#ffc397",
+    "font": "serif",
+    "palette": [
+      "#ffc397",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Isotope",
+    "category": "Academic",
+    "title": "New discoveries",
+    "image": "lab",
+    "layout": "orbit",
+    "paper": "#d9f4f6",
+    "text": "#15283a",
+    "accent": "#07667d",
+    "font": "sans",
+    "palette": [
+      "#07667d",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Meridian",
+    "category": "Academic",
+    "title": "Water systems",
+    "image": "sea",
+    "layout": "arch",
+    "paper": "#092a3d",
+    "text": "#d4fafb",
+    "accent": "#6fe1e7",
+    "font": "serif",
+    "palette": [
+      "#6fe1e7",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Gallery",
+    "category": "Creative",
+    "title": "Art direction",
+    "image": "art",
+    "layout": "photo",
+    "paper": "#211d26",
+    "text": "#fff4eb",
+    "accent": "#f0b8fd",
+    "font": "serif",
+    "palette": [
+      "#f0b8fd",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Dune",
+    "category": "Creative",
+    "title": "Desert bloom",
+    "image": "desert",
+    "layout": "horizon",
+    "paper": "#f6d1b4",
+    "text": "#3d2217",
+    "accent": "#924522",
+    "font": "serif",
+    "palette": [
+      "#924522",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Muse",
+    "category": "Creative",
+    "title": "In full bloom",
+    "image": "flower",
+    "layout": "split",
+    "paper": "#ffc5d9",
+    "text": "#432035",
+    "accent": "#7c2656",
+    "font": "serif",
+    "palette": [
+      "#7c2656",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Vector",
+    "category": "Tech",
+    "title": "Digital systems",
+    "image": "tech",
+    "layout": "stripe",
+    "paper": "#0e1821",
+    "text": "#eefeff",
+    "accent": "#5de8c8",
+    "font": "sans",
+    "palette": [
+      "#5de8c8",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Cosmos",
+    "category": "Tech",
+    "title": "Beyond orbit",
+    "image": "space",
+    "layout": "photo",
+    "paper": "#16132c",
+    "text": "#f7f4ff",
+    "accent": "#c0b0ff",
+    "font": "sans",
+    "palette": [
+      "#c0b0ff",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Circuit",
+    "category": "Tech",
+    "title": "Building AI",
+    "image": "abstract",
+    "layout": "poster",
+    "paper": "#173bdd",
+    "text": "#ffffff",
+    "accent": "#d6fb63",
+    "font": "sans",
+    "palette": [
+      "#d6fb63",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Signal",
+    "category": "Tech",
+    "title": "Cloud network",
+    "image": "glass",
+    "layout": "orbit",
+    "paper": "#1a1939",
+    "text": "#fbf7ff",
+    "accent": "#c09dff",
+    "font": "sans",
+    "palette": [
+      "#c09dff",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Chapter",
+    "category": "Education",
+    "title": "Learning lab",
+    "image": "books",
+    "layout": "poster",
+    "paper": "#f9bc48",
+    "text": "#222329",
+    "accent": "#592a09",
+    "font": "sans",
+    "palette": [
+      "#592a09",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Habitat",
+    "category": "Education",
+    "title": "Life on Earth",
+    "image": "leaf",
+    "layout": "horizon",
+    "paper": "#e3efe2",
+    "text": "#203a24",
+    "accent": "#237041",
+    "font": "serif",
+    "palette": [
+      "#237041",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Discover",
+    "category": "Education",
+    "title": "Science class",
+    "image": "space",
+    "layout": "arch",
+    "paper": "#49257b",
+    "text": "#f7eaff",
+    "accent": "#ffbddd",
+    "font": "sans",
+    "palette": [
+      "#ffbddd",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Workshop",
+    "category": "Education",
+    "title": "Design together",
+    "image": "team",
+    "layout": "split",
+    "paper": "#f7edda",
+    "text": "#1c2434",
+    "accent": "#a93820",
+    "font": "sans",
+    "palette": [
+      "#a93820",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Spark",
+    "category": "Festive",
+    "title": "Light the night",
+    "image": "fireworks",
+    "layout": "photo",
+    "paper": "#20122c",
+    "text": "#fff5e5",
+    "accent": "#ffd166",
+    "font": "serif",
+    "palette": [
+      "#ffd166",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Ritual",
+    "category": "Festive",
+    "title": "A celebration",
+    "image": "flower",
+    "layout": "arch",
+    "paper": "#9f202f",
+    "text": "#fff2d3",
+    "accent": "#ffda69",
+    "font": "serif",
+    "palette": [
+      "#ffda69",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Midnight",
+    "category": "Festive",
+    "title": "New beginnings",
+    "image": "city",
+    "layout": "orbit",
+    "paper": "#18191d",
+    "text": "#fff8df",
+    "accent": "#ffdc93",
+    "font": "serif",
+    "palette": [
+      "#ffdc93",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Jubilee",
+    "category": "Festive",
+    "title": "Good times",
+    "image": "art",
+    "layout": "stripe",
+    "paper": "#ffd5c5",
+    "text": "#5d103c",
+    "accent": "#952151",
+    "font": "sans",
+    "palette": [
+      "#952151",
+      "#4796cf",
+      "#dd7e40",
+      "#739e56",
+      "#bd74bc"
+    ]
+  },
+  {
+    "name": "Blueprint",
+    "layout": "grid",
+    "category": "Studio",
+    "title": "Blueprint",
+    "paper": "#161F36",
+    "text": "#ECEEFF",
+    "accent": "#9FB3FF",
+    "font": "sans",
+    "image": "facade",
+    "palette": [
+      "#9FB3FF",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Column",
+    "layout": "split",
+    "category": "Studio",
+    "title": "Column",
+    "paper": "#FFF4D9",
+    "text": "#302021",
+    "accent": "#B94727",
+    "font": "serif",
+    "image": "desert",
+    "palette": [
+      "#B94727",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Contour",
+    "layout": "orbit",
+    "category": "Studio",
+    "title": "Contour",
+    "paper": "#061E26",
+    "text": "#F1F8F5",
+    "accent": "#68D6D1",
+    "font": "sans",
+    "image": "peak",
+    "palette": [
+      "#68D6D1",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Monograph",
+    "layout": "frame",
+    "category": "Studio",
+    "title": "Monograph",
+    "paper": "#F9F8F2",
+    "text": "#1D2329",
+    "accent": "#174ABA",
+    "font": "serif",
+    "image": "peak",
+    "palette": [
+      "#174ABA",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Relay Black",
+    "layout": "stripe",
+    "category": "Studio",
+    "title": "Relay Black",
+    "paper": "#1D1B1A",
+    "text": "#F6F4EF",
+    "accent": "#E8B961",
+    "font": "sans",
+    "image": "facade",
+    "palette": [
+      "#E8B961",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Fern",
+    "layout": "arch",
+    "category": "Studio",
+    "title": "Fern",
+    "paper": "#E9F0DC",
+    "text": "#143824",
+    "accent": "#3F6839",
+    "font": "serif",
+    "image": "peak",
+    "palette": [
+      "#3F6839",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Dispatch",
+    "layout": "poster",
+    "category": "Studio",
+    "title": "Dispatch",
+    "paper": "#FFECAD",
+    "text": "#301E13",
+    "accent": "#993619",
+    "font": "sans",
+    "image": "facade",
+    "palette": [
+      "#993619",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Tide",
+    "layout": "horizon",
+    "category": "Studio",
+    "title": "Tide",
+    "paper": "#EEF5FE",
+    "text": "#10326A",
+    "accent": "#1E53BC",
+    "font": "sans",
+    "image": "peak",
+    "palette": [
+      "#1E53BC",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Aperture",
+    "layout": "photo",
+    "category": "Studio",
+    "title": "Aperture",
+    "paper": "#1E2126",
+    "text": "#FDF6EA",
+    "accent": "#F29676",
+    "font": "serif",
+    "image": "facade",
+    "palette": [
+      "#F29676",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Ultramarine",
+    "layout": "grid",
+    "category": "Studio",
+    "title": "Ultramarine",
+    "paper": "#F1F2FE",
+    "text": "#221460",
+    "accent": "#4822DA",
+    "font": "sans",
+    "image": "facade",
+    "palette": [
+      "#4822DA",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Index",
+    "layout": "frame",
+    "category": "Studio",
+    "title": "Index",
+    "paper": "#351D38",
+    "text": "#FEF3EC",
+    "accent": "#F2B6E9",
+    "font": "serif",
+    "image": "peak",
+    "palette": [
+      "#F2B6E9",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  },
+  {
+    "name": "Margin",
+    "layout": "stripe",
+    "category": "Studio",
+    "title": "Margin",
+    "paper": "#FFEFF0",
+    "text": "#441828",
+    "accent": "#A80C4D",
+    "font": "serif",
+    "image": "facade",
+    "palette": [
+      "#A80C4D",
+      "#619FB3",
+      "#ED8965",
+      "#82B678",
+      "#AD91DB"
+    ]
+  }
+]

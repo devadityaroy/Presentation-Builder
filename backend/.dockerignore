@@ -1,0 +1,6 @@
+.env
+*.db*
+.venv
+uploads
+exports
+__pycache__

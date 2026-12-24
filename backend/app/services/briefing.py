@@ -1,0 +1,613 @@
+"""Build a library of evidence-backed findings before allocating slide slots."""
+
+import re
+from collections import Counter, defaultdict
+from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
+from statistics import median
+from .analysis import cell, fmt, parse_value, point, profile, refs
+from .ingest import image_data
+
+PRIVATE = re.compile(
+    r"\b(?:id|identifiers?|name|phone|email|address|reference|passport|ssn|account|code|tax id|postal|placeholder|synthetic|notes|password|token|contact number|dob|date of birth)\b",
+    re.I,
+)
+
+
+def label(key):
+    return re.sub(r"\s+", " ", re.sub(r"[_-]+", " ", key)).strip()
+
+
+def illustration(corpus, name):
+    key = "illustration-" + name
+    if key not in corpus["assets"]:
+        path = Path(__file__).resolve().parents[1] / "art" / (name + ".jpg")
+        if path.is_file():
+            corpus["assets"][key] = image_data(path.read_bytes())
+    return key if key in corpus["assets"] else None
+
+
+def field_index(corpus, tables):
+    index = []
+    for table in tables:
+        definitions = corpus.get("sections", {}).get(table["file"], {})
+        for c in profile(table):
+            k = c["name"]
+            private = bool(PRIVATE.search(label(k))) or c["identifier"]
+            section = definitions.get(k, table["location"])
+            info = dict(
+                field=k,
+                section=section,
+                table=table["location"],
+                file=table["file"],
+                missing=c["missing"],
+                distinct=len(c["counts"]),
+            )
+            if private:
+                info["summary"] = (
+                    "Identifier or personal detail. Values kept in the source index."
+                )
+            elif c["mixed"]:
+                info["summary"] = "Mixed units. Numeric comparison excluded."
+            elif c["numeric"]:
+                nums = [a for a, _, _ in c["parsed"]]
+                unit = c["parsed"][0][1]
+                keys = [x.lower() for x in table["header"]]
+                units = [
+                    i
+                    for i, x in enumerate(keys)
+                    if "currency" in x or x == k.lower() + "_unit"
+                ]
+                if (
+                    (
+                        "local" in k
+                        or "income" in k
+                        or "price" in k
+                        and "usd" not in k
+                        or k + "_unit" in keys
+                    )
+                    and "usd" not in k
+                    and any(
+                        len({cell(r, i) for r in table["rows"] if cell(r, i)}) > 1
+                        for i in units
+                    )
+                ):
+                    info["summary"] = (
+                        "Multiple currencies or units. Values are kept separate."
+                    )
+                else:
+                    info["summary"] = (
+                        f"Range {fmt(min(nums),unit)} to {fmt(max(nums),unit)}."
+                    )
+            elif c["counts"] and len(c["counts"]) <= 15:
+                top, n = c["counts"].most_common(1)[0]
+                info["summary"] = (
+                    f"{top} appears in {n:,} records."
+                    if len(top) < 50
+                    else "Long text retained in the source index."
+                )
+            else:
+                info["summary"] = f"{len(c['counts']):,} distinct entries."
+            index.append(info)
+    return index
+
+
+def housing(t, corpus, add, checks):
+    keys = t["header"]
+    rows = t["rows"]
+    by_key = {k: i for i, k in enumerate(keys)}
+    required = "property_type property_country sale_currency sale_price_usd_estimate funding_source mortgage_status days_on_market sale_price_local".split()
+    if not all(k in by_key for k in required) or len(rows) < 2:
+        return False
+
+    def value(r, k):
+        return cell(r, by_key[k])
+
+    def count(k):
+        return Counter(value(r, k) for r in rows if value(r, k))
+
+    def nums(k):
+        return [n[0] for r in rows if (n := parse_value(value(r, k)))]
+
+    def present(*fields):
+        return all(k in by_key and len(nums(k)) == len(rows) for k in fields)
+
+    if not present("sale_price_usd_estimate", "days_on_market") or any(
+        sum(count(k).values()) != len(rows) for k in required
+    ):
+        return False
+    n = len(rows)
+
+    def chart(k, category):
+        buckets = defaultdict(list)
+        for r in rows:
+            buckets[value(r, k) or "Unspecified"].append(r)
+        groups = sorted(buckets.items(), key=lambda pair: -len(pair[1]))
+        if len(groups) > 8:
+            groups = groups[:7] + [
+                ("Other groups", [r for _, group in groups[7:] for r in group])
+            ]
+        return dict(
+            category=category,
+            name="Purchases",
+            points=[point(a, Decimal(len(b)), "", b) for a, b in groups],
+        )
+
+    def put(
+        priority,
+        keys,
+        title,
+        message,
+        layout="essay",
+        *,
+        notes="",
+        bullets=None,
+        number="",
+        photo="",
+        graph=None,
+        subset=None,
+        dots=None,
+    ):
+        ids = refs(subset or rows)
+        asset = illustration(corpus, photo) if photo else None
+        if asset:
+            notes = (
+                (notes or message)
+                + " This AI-generated illustration depicts no specific property in the workbook."
+            )
+        if layout == "image" and not asset:
+            layout = "essay"
+        s = add(
+            title,
+            message,
+            (notes or message) + "\nSource fields · " + keys.replace(" ", ", "),
+            ids,
+            "finding",
+            layout,
+            chart=graph,
+            emphasis=number,
+            bullets=bullets,
+            asset=asset,
+        )
+        # Keep the calculated chart scope and takeaway when a provider rewrites the prose.
+        s.update(
+            priority=priority,
+            fields=keys.split(),
+            keepHeadline=layout in ("chart", "statistic", "closing") or priority >= 95,
+        )
+        if graph and graph["category"] in ("Property type", "Title status"):
+            s.update(plot="dot", plotOverride=True)
+        if dots is not None:
+            s["dots"] = {"total": n, "value": dots}
+        return s
+
+    countries = count("property_country")
+    currencies = count("sale_currency")
+    price = nums("sale_price_usd_estimate")
+    usd = lambda m: "$" + format(
+        m.quantize(Decimal(".01"), rounding=ROUND_HALF_UP), ",.2f"
+    )
+    typ = count("property_type")
+    leaders = typ.most_common(3)
+    synthetic = any(
+        "fictional" in u["text"].lower() or "synthetic data" in u["text"].lower()
+        for u in corpus["units"]
+        if u["kind"] == "metadata" and u["file"] == t["file"]
+    )
+    year = (
+        next(iter(count("acquisition_year")))
+        if "acquisition_year" in keys and len(count("acquisition_year")) == 1
+        else ""
+    )
+    audience = "fictional " if synthetic else ""
+    mortgage = [
+        r
+        for r in rows
+        if "mortgage" in value(r, "funding_source").lower()
+        and not value(r, "funding_source").lower().startswith("no mortgage")
+    ]
+    conflict = [
+        r for r in mortgage if value(r, "mortgage_status").lower() == "no mortgage"
+    ]
+    issue = f"{len(conflict)} purchases mention a mortgage in their funding source but show “No mortgage” as their status."
+    put(
+        100,
+        "property_country property_type",
+        "Home purchases" + (" in " + year if year else ""),
+        f"{n:,} {audience}purchases across {len(countries)} countries and {len(typ)} property types.",
+        "opening",
+        photo="homes",
+        notes="This sample describes the supplied records. It cannot establish national housing trends.",
+    )
+    take = f"The median estimated price was {usd(median(price))} in US dollars. "
+    put(
+        95,
+        "sale_price_usd_estimate funding_source mortgage_status property_type",
+        "Price and financing at a glance",
+        take
+        + (
+            "The funding and mortgage fields disagree on some purchases."
+            if conflict
+            else (
+                "Local prices span several currencies."
+                if len(currencies) > 1
+                else "The estimates describe this sample."
+            )
+        ),
+        bullets=[
+            f"The most frequent property type, “{leaders[0][0]}”, accounted for {leaders[0][1]} purchases.",
+            (
+                issue
+                if conflict
+                else f"The funding source mentions a mortgage in {len(mortgage)} purchases."
+            ),
+        ],
+    )
+    top, num = countries.most_common(1)[0]
+    if top in (
+        "United Kingdom",
+        "United States",
+        "United Arab Emirates",
+        "Netherlands",
+    ):
+        top = "The " + top
+    put(
+        81,
+        "property_country",
+        (
+            f"{top} leads the sample"
+            if num < n
+            and sum(x == num for x in countries.values()) == 1
+            and len(top) < 30
+            else "Where the purchases took place"
+        ),
+        f"{top} accounted for {num} of {n} purchases. The sample covers {len(countries)} countries and cannot establish national market shares.",
+        "chart",
+        graph=chart("property_country", "Country"),
+        notes=" · ".join(f"{k} {v}" for k, v in countries.most_common()),
+    )
+    if "cross_border_purchase_flag" in keys:
+        cross = count("cross_border_purchase_flag")["Yes"]
+        put(
+            54,
+            "cross_border_purchase_flag",
+            "Cross-border purchases",
+            f"The workbook flags {cross} of {n} purchases as cross-border. The flag classifies the transaction separately from the buyer’s citizenship.",
+            "statistic",
+            number=str(cross),
+            dots=cross,
+        )
+    if present("age_at_purchase", "household_size"):
+        put(
+            63,
+            "age_at_purchase household_size",
+            "Who bought the homes?",
+            f"Buyer ages ranged from {fmt(min(nums('age_at_purchase')))} to {fmt(max(nums('age_at_purchase')))} at purchase. Household size ranged from {fmt(min(nums('household_size')))} to {fmt(max(nums('household_size')))} people.",
+            "comparison",
+            bullets=[
+                f"Median buyer age · {fmt(median(nums('age_at_purchase')))} years",
+                f"Median household · {fmt(median(nums('household_size')))} people",
+            ],
+        )
+    put(
+        89,
+        "property_type",
+        (
+            "Three property types account for most purchases"
+            if len(leaders) == 3 and len(typ) > 3 and sum(v for _, v in leaders) > n / 2
+            else "Which homes buyers chose"
+        ),
+        f"The top {len(leaders)} categories accounted for {sum(v for k,v in leaders)} of {n} purchases. Buyers chose “{leaders[0][0]}” in {leaders[0][1]} cases.",
+        "chart",
+        graph=chart("property_type", "Property type"),
+    )
+    if (
+        present("bedrooms", "property_age_years_at_purchase")
+        and "property_condition_rating" in keys
+    ):
+        condition = count("property_condition_rating")
+        put(
+            71,
+            "bedrooms property_age_years_at_purchase property_condition_rating",
+            "Inside the properties",
+            f"The median home age was {fmt(median(nums('property_age_years_at_purchase')))} years. The homes had a median of {fmt(median(nums('bedrooms')))} bedrooms. The records rated {condition['Needs work']} properties as needing work.",
+            "image",
+            photo="interior",
+        )
+    put(
+        94,
+        "sale_price_usd_estimate sale_currency",
+        "Median estimated sale price in US dollars",
+        f"This median uses USD estimates for purchases in {len(currencies)} currencies. Estimates ranged from {usd(min(price))} to {usd(max(price))}.",
+        "statistic",
+        number=usd(median(price)),
+        notes=f"Estimated prices span {usd(min(price))} to {usd(max(price))}. The workbook supplies the conversion estimates. Local sale amounts are not pooled.",
+    )
+    days = nums("days_on_market")
+    put(
+        68,
+        "days_on_market",
+        "How long homes stayed on the market",
+        f"The median listing lasted {fmt(median(days))} days. The shortest lasted {fmt(min(days))} days and the longest lasted {fmt(max(days))}.",
+        "comparison",
+        bullets=[
+            f"{sum(x<90 for x in days)} homes · under 90 days",
+            f"{sum(x>=90 for x in days)} homes · 90 days or longer",
+        ],
+    )
+    put(
+        90,
+        "funding_source",
+        (
+            "Most funding records mention a mortgage"
+            if len(mortgage) > n / 2
+            else "How buyers financed their purchases"
+        ),
+        f"Funding descriptions mention a mortgage in {len(mortgage)} of {n} records. Another {count('funding_source')['Cash']} list cash as the funding source.",
+        "chart",
+        graph=chart("funding_source", "Funding source"),
+    )
+    if conflict:
+        put(
+            99,
+            "funding_source mortgage_status",
+            "Mortgage records need review",
+            issue + " Verify those records before reporting how many loans closed.",
+            "statistic",
+            number=str(len(conflict)),
+            subset=conflict,
+            notes="These rows match both conditions. The status and source describe different stages and may need reconciliation.",
+        )
+    if "title_status" in keys:
+        titles = count("title_status")
+        put(
+            56,
+            "title_status",
+            (
+                "Fewer than half of titles are marked registered"
+                if titles["Registered"] < n / 2 and sum(titles.values()) == n
+                else "Where registration stands"
+            ),
+            f"{titles['Registered']} purchases have registered titles. The title field still marks {titles['Pending registration']} as pending registration.",
+            "chart",
+            graph=chart("title_status", "Title status"),
+        )["plot"] = "dot"
+    if "solar_panel_flag" in keys and "ev_charging_flag" in keys:
+        put(
+            58,
+            "solar_panel_flag ev_charging_flag",
+            "Energy features vary by property",
+            f"{count('solar_panel_flag')['Yes']} properties have solar panels. The records list EV charging at {count('ev_charging_flag')['Yes']} properties and shared charging at {count('ev_charging_flag')['Shared facility']} others.",
+            "image",
+            photo="solar",
+        )
+    bands = ["flood_risk_band", "earthquake_risk_band", "fire_risk_band"]
+    if set(bands) <= set(keys):
+        risks = [sum(value(r, k) == "High" for k in bands) for r in rows]
+        high = sum(v > 0 for v in risks)
+        overlap = sum(v > 1 for v in risks)
+        put(
+            77,
+            " ".join(bands),
+            "Properties with a high risk rating",
+            f"{high} properties have at least one high risk rating. {overlap} fall into more than one high-risk category.",
+            "essay",
+            bullets=[
+                f"{k.split('_')[0].title()} · {count(k)['High']} high ratings"
+                for k in bands
+            ],
+        )
+    last = put(
+        100,
+        "sale_price_usd_estimate funding_source mortgage_status",
+        (
+            "Reconcile the mortgage records first"
+            if conflict
+            else "What the sample can tell us"
+        ),
+        f"The median estimated price was {usd(median(price))} in US dollars. "
+        + (
+            f"Reconcile the {len(conflict)} conflicting mortgage records before using the funding breakdown."
+            if conflict
+            else "Use the estimates for comparisons within the sample only."
+        ),
+        "closing",
+    )
+    if conflict:
+        last["conflict"] = issue
+    return True
+
+
+def additional_topics(table, index, add, corpus):
+    # Keep an optional, searchable library of evidence for expanding the story.
+    records = table["rows"]
+    passages = {u["id"]: u["text"] for u in corpus["units"]}
+    for field in index:
+        if field["file"] != table["file"] or field["table"] != table["location"]:
+            continue
+        name = field["field"]
+        summary = field["summary"]
+        if (
+            name not in table["header"]
+            or field["distinct"] < 2
+            or not (summary.startswith("Range ") or " appears in " in summary)
+        ):
+            continue
+        title = label(name).capitalize()
+        if len(title) > 70:
+            continue
+        msg = f"{summary} {len(records)-field['missing']:,} of {len(records):,} records include this field."
+        ids = []
+        for row in records:
+            relevant = [r for r in row["refs"] if name + ": " in passages[r]]
+            ids.extend(relevant or row["refs"])
+        typical = re.match(r"Range (.+) to (.+)\.$", summary)
+        if typical:
+            low, high = typical.groups()
+            msg = (
+                f"Recorded values range from {low} to {high}. "
+                + f"{len(records)-field['missing']:,} records include this field."
+            )
+            item = add(
+                "Highest recorded " + title.lower(),
+                msg,
+                msg,
+                ids,
+                "detail",
+                "statistic",
+                emphasis=high,
+            )
+        else:
+            by_label = defaultdict(list)
+            col = table["header"].index(name)
+            for row in records:
+                val = cell(row, col)
+                if val:
+                    by_label[val].append(row)
+            ordered = sorted(by_label.items(), key=lambda pair: -len(pair[1]))
+            graph = None
+            if len(ordered) <= 7 and max(map(len, by_label)) <= 28:
+                graph = dict(
+                    name="Records",
+                    category=title,
+                    points=[point(a, Decimal(len(b)), "", b) for a, b in ordered],
+                )
+            item = add(
+                title,
+                msg,
+                msg,
+                ids,
+                "detail",
+                "chart" if graph else "essay",
+                chart=graph,
+            )
+            if graph:
+                subset = set(ids)
+                for point_info in graph["points"]:
+                    point_info["refs"] = [i for i in point_info["refs"] if i in subset]
+
+        item.update(priority=8, fields=[name], reserve=True, section=field["section"])
+
+
+def overview_findings(table, findings, index, add):
+    """Group adjacent measures into prose. Keep comparisons for the strongest series."""
+    usable = [
+        f
+        for f in findings
+        if not PRIVATE.search(label(f["metricName"]))
+        and not any(
+            info["field"] == f["metricName"]
+            and info["summary"].startswith("Multiple currencies")
+            for info in index
+        )
+    ]
+    if not usable:
+        return False
+    fields = [
+        i
+        for i in index
+        if i["file"] == table["file"] and i["table"] == table["location"]
+    ]
+    rows = table["rows"]
+    title = label(Path(table["file"]).stem).capitalize()
+    primary = usable[0]
+    add(
+        title,
+        primary["stat"],
+        primary["notes"],
+        refs(rows),
+        "context",
+        "opening",
+    )["priority"] = 100
+    sectioned = defaultdict(list)
+    for f in usable:
+        key = next(
+            (info["section"] for info in fields if info["field"] == f["metricName"]),
+            table["location"],
+        )
+        sectioned[key].append(f)
+    top = [v[0] for v in sectioned.values()]
+    if len(top) < 3 and len(usable) >= 3:
+        top = [usable[0], usable[len(usable) // 2], usable[-1]]
+    bullets = [f["stat"] for f in top[1:4] if len(f["stat"]) < 105]
+    if bullets:
+        add(
+            "Key findings",
+            primary["message"],
+            primary["notes"],
+            refs(rows),
+            "finding",
+            "essay",
+            bullets=bullets,
+        )["priority"] = 96
+    paired = False
+    for j, f in enumerate(usable):
+        if paired:
+            paired = False
+            continue
+        graph = f["chart"]
+        headline = label(f["title"])
+        if graph:
+            graph["name"] = label(graph["name"])
+            graph["category"] = label(graph["category"])
+        if (
+            j % 3 == 1
+            and j + 1 < len(usable)
+            and len(f["stat"]) < 118
+            and len(usable[j + 1]["stat"]) < 118
+        ):
+            pair = usable[j : j + 2]
+            paired = True
+            item = add(
+                label(f["metricName"]).capitalize()
+                + " and "
+                + label(pair[1]["metricName"]),
+                f["message"],
+                "\n".join(a["notes"] for a in pair),
+                refs(rows),
+                "comparison",
+                "comparison",
+                bullets=[a["stat"] for a in pair],
+            )
+        else:
+            layout = (
+                "chart"
+                if graph and j % 3 == 0
+                else "statistic" if f["emphasis"] else "essay"
+            )
+            item = add(
+                headline,
+                f["message"],
+                f["notes"],
+                refs(rows),
+                f["kind"],
+                layout,
+                graph if layout == "chart" else None,
+                f["emphasis"],
+                bullets=(
+                    [f["stat"]]
+                    if layout == "essay" and f["stat"] not in f["message"]
+                    else []
+                ),
+            )
+        item["priority"] = (87 if f in top else 68) if j % 3 != 2 else 30
+        item["fields"] = (
+            [f["metricName"], pair[1]["metricName"]] if paired else [f["metricName"]]
+        )
+    blank = sum(a["missing"] for a in fields)
+    last = usable[-1]
+    add(
+        "What to take away",
+        primary["stat"]
+        + " "
+        + (
+            f"{blank:,} blank cells across the table warrant a coverage check."
+            if blank
+            else last["stat"]
+        ),
+        primary["notes"] + "\n" + last["notes"],
+        refs(rows),
+        "finding",
+        "closing",
+    )["priority"] = 100
+    return True
