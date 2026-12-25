@@ -108,3 +108,87 @@ assert.equal(
   v.message,
 );
 console.log("Design, scoped copy, offline change and evidence tests passed.");
+
+import { artworkMode, leadership } from "./design.js";
+import { meetingLayout } from "./meeting.js";
+import { unzipSync, strFromU8 } from "fflate";
+
+assert.equal(artworkMode("gemini", "auto"), "local");
+assert.equal(artworkMode("gemini", "off"), "off");
+assert.equal(artworkMode("gemini", "gemini"), "gemini");
+assert.equal(artworkMode("nvidia", "auto"), "nvidia");
+
+const table = {
+  ...v,
+  type: "table",
+  title: "Quarterly results",
+  message: "Volume increased in the second quarter.",
+  chart: null,
+  sourceLine: "Sales.xlsx",
+  matrix: [
+    ["Quarter", "Volume"],
+    ["Q1", "-7"],
+    ["Q2", "8"],
+  ],
+  companion: {
+    ...v.chart,
+    points: v.chart.points.map((pt) => ({
+      ...pt,
+      display: String(pt.value),
+      unit: "",
+      refs: ["private"],
+    })),
+  },
+};
+const meeting = {
+  settings: { style: leadership, corpus: { assets: {} } },
+  slides: [table],
+  data: [],
+};
+const layout = meetingLayout(meeting, table);
+assert.equal(layout.paper, "#000028");
+assert.ok(layout.table.x + layout.table.w < layout.chart.x);
+assert.equal(layout.chart.data.points[0].value, -7);
+assert.ok(!JSON.stringify(publicDeck(meeting)).includes("private"));
+const native = unzipSync(new Uint8Array(await editable(meeting, null, true)));
+const xml = strFromU8(native["ppt/slides/slide1.xml"]);
+assert.match(xml, /<a:tbl>/);
+assert.match(xml, /<c:chart /);
+assert.match(xml, /Page 1/);
+assert.ok(xml.includes('x="' + Math.round(layout.chart.x * 12700) + '"'));
+const charts = Object.keys(native).filter((name) =>
+  /^ppt\/charts\/chart\d+\.xml$/.test(name),
+);
+assert.equal(charts.length, 1);
+const chartXml = strFromU8(native[charts[0]]);
+assert.match(chartXml, /<c:v>-7<\/c:v>/);
+assert.match(chartXml, /<c:v>8<\/c:v>/);
+assert.ok(!chartXml.includes("#,##0."));
+assert.match(
+  strFromU8(native["ppt/notesSlides/notesSlide1.xml"]),
+  /Original notes/,
+);
+table.matrix[1][1] = "19";
+assert.equal(meetingLayout(meeting, table).chart, undefined);
+assert.equal(publicDeck(meeting).slides[0].companion, undefined);
+
+const dense = {
+  ...table,
+  title:
+    "Regional revenue and operating performance compared with the prior quarter across all business units",
+  matrix: [
+    ["Region", "Revenue", "Orders", "Units"],
+    ...Array.from({ length: 12 }, (_, i) => [
+      "Region " + i,
+      "1,240",
+      "110",
+      "330",
+    ]),
+  ],
+};
+const page = meetingLayout(meeting, dense);
+assert.ok(page.table.y + page.table.heights.reduce((a, b) => a + b, 0) <= 493);
+assert.ok(page.texts.every((t) => t.y + t.h <= page.table.y));
+console.log(
+  "Leadership Meet layout, sharing, artwork and editable PowerPoint tests passed.",
+);

@@ -7,7 +7,7 @@ from statistics import median
 from .analysis import cell, fmt, point, refs
 
 ADDITIVE = re.compile(
-    r"\b(sales|revenue|expenses?|costs?|income|spend|orders|units|quantity|qty|amount|profit|downloads|visits|applications|tickets|shipments|placements|received|closed|counts?|volume|transactions|hours|enrolments|enrollments)\b",
+    r"\b(sales|revenue|expenses?|costs?|cogs|income|spend|orders|units|quantity|qty|amount|profit|downloads|visits|applications|tickets|shipments|placements|received|closed|counts?|volume|transactions|hours|enrolments|enrollments)\b",
     re.I,
 )
 INTENSIVE = re.compile(
@@ -42,7 +42,10 @@ def finding(c, columns, rows, focus):
     additive = (
         not use_median
         and unit != "%"
-        and bool(ADDITIVE.search(key))
+        and (
+            bool(ADDITIVE.search(key))
+            or (bool(re.search(r"\bdiscounts?\b", key, re.I)) and bool(unit))
+        )
         and not INTENSIVE.search(key)
     )
     labels = [
@@ -61,26 +64,40 @@ def finding(c, columns, rows, focus):
         key=lambda q: (not TIME.match(q["name"]), len(q["counts"]) > 12, q["i"])
     )
     dim = next(
-        (q for q in labels if len(q["counts"]) == len(rows) or additive or use_median),
+        (
+            q
+            for q in labels
+            if len(q["counts"]) == len(rows)
+            or additive
+            or use_median
+            or (2 <= len(q["counts"]) <= 12 and len(numbers) >= 4)
+        ),
         None,
     )
     chart = None
+    avg_all = total / Decimal(len(numbers))
+    med_all = median(numbers)
     stat = f"{name} ranged from {fmt(min(numbers),unit)} to {fmt(max(numbers),unit)}."
     title = name
     message = stat
     emphasis = ""
+    bullets = []
     if additive:
         stat = f"{name} totaled {fmt(total,unit)}."
         if name.casefold() in {"received", "closed"}:
             stat = f"{fmt(total,unit)} {name.lower()} in total."
-        message = f"The {len(numbers):,} recorded values total {fmt(total,unit)}."
+        message = (
+            f"The {len(numbers):,} recorded values total {fmt(total,unit)} "
+            f"(average {fmt(avg_all.quantize(Decimal('0.01')), unit)}, range {fmt(min(numbers), unit)} to {fmt(max(numbers), unit)})."
+        )
         emphasis = fmt(total, unit)
         note += " The total uses numeric entries only."
     if use_median:
-        emphasis = fmt(median(numbers), unit)
+        emphasis = fmt(med_all, unit)
         stat = f"Median {name.lower()} was {emphasis}."
         message = stat
     if dim:
+        use_avg = not use_median and not additive and len(dim["counts"]) < len(rows)
         groups = defaultdict(list)
         for n, _, r in triples:
             groups[cell(r, dim["i"])].append((n, r))
@@ -88,7 +105,17 @@ def finding(c, columns, rows, focus):
         pts = [
             point(
                 k,
-                median(x[0] for x in g) if use_median else sum(x[0] for x in g),
+                (
+                    median(x[0] for x in g)
+                    if use_median
+                    else (
+                        (sum((x[0] for x in g), Decimal(0)) / Decimal(len(g))).quantize(
+                            Decimal("0.01")
+                        )
+                        if use_avg
+                        else sum(x[0] for x in g)
+                    )
+                ),
                 unit,
                 [x[1] for x in g],
             )
@@ -101,7 +128,9 @@ def finding(c, columns, rows, focus):
             if not ordered:
                 pts.sort(key=lambda p: -p["value"])
             axis = plain(dim["name"])
-            metric = ("Median " if use_median else "") + name
+            metric = (
+                ("Median " if use_median else "Average " if use_avg else "") + name
+            )
             if equal:
                 title = f"{metric} was the same across all {len(pts)} groups"
                 message = f"Each group recorded {high['display']}."
@@ -159,10 +188,17 @@ def finding(c, columns, rows, focus):
                     points=pts[:6] + [point("Other groups", rest, unit, group_rows)],
                 )
                 emphasis = ""
+            if chart and not equal:
+                bullets = [
+                    f"Leader: {high['label']} ({high['display']}).",
+                    f"Lowest: {low['label']} ({low['display']}).",
+                    f"Overall spread: {fmt(min(numbers), unit)} to {fmt(max(numbers), unit)} across {len(numbers):,} entries.",
+                ]
+                bullets = bullets[:3]
     if not chart and not emphasis:
         if min(numbers) == max(numbers):
             emphasis = fmt(numbers[0], unit)
-            message = f"All {len(numbers):,} recorded values are the same."
+            message = f"All {len(numbers):,} recorded values are the same ({emphasis})."
             stat = f"{name} was {emphasis} in all {len(numbers):,} entries."
         else:
             emphasis = fmt(max(numbers), unit)
@@ -171,7 +207,15 @@ def finding(c, columns, rows, focus):
                 if name.casefold() != "pending"
                 else "Largest pending count"
             )
-            message = f"The lowest value was {fmt(min(numbers),unit)} across {len(numbers):,} entries."
+            message = (
+                f"{name} ranged from {fmt(min(numbers),unit)} to {emphasis} across {len(numbers):,} entries "
+                f"(average {fmt(avg_all.quantize(Decimal('0.01')), unit)}, median {fmt(med_all, unit)})."
+            )
+            bullets = [
+                f"Maximum: {emphasis} · Minimum: {fmt(min(numbers), unit)}.",
+                f"Central tendency: average {fmt(avg_all.quantize(Decimal('0.01')), unit)}, median {fmt(med_all, unit)}.",
+                f"Coverage: {len(numbers):,} of {len(rows):,} entries populated.",
+            ]
     if missing:
         warning = (
             "One entry has no numeric value."
@@ -191,6 +235,7 @@ def finding(c, columns, rows, focus):
         notes=note,
         chart=chart,
         emphasis=emphasis,
+        bullets=bullets,
         kind="comparison" if chart else "finding",
         rows=rows,
         metricName=c["name"],
@@ -216,6 +261,10 @@ def general(groups, add, title):
     )
     if first.get("chart") and not subject.casefold().endswith(" review"):
         subtitle += " by " + first["chart"]["category"].lower()
+    def line(t, f):
+        return (t["location"].strip() + " · " if len(groups) > 1 else "") + f["stat"]
+
+    opening_bullets = [line(t, f) for t, f in findings[:3] if len(line(t, f)) < 115]
     add(
         subject,
         subtitle if subtitle.casefold() != subject.casefold() else first["stat"],
@@ -223,10 +272,8 @@ def general(groups, add, title):
         ids,
         "context",
         "opening",
+        bullets=opening_bullets,
     )
-
-    def line(t, f):
-        return (t["location"].strip() + " · " if len(groups) > 1 else "") + f["stat"]
 
     # Give related measures a common scale of comparison without mixing their units.
     if (
@@ -285,6 +332,17 @@ def general(groups, add, title):
                 matrix=[
                     [axis, *names],
                     *[[k, *[g[k] for g in lookups]] for k in labels],
+                ],
+            )
+            # Use the original values and units, ordered by the table rows.
+            # Never parse formatted table cells back into approximate numbers.
+            series = data[-1]
+            by_label = {p["label"]: p for p in series["points"]}
+            table["companion"] = dict(
+                name=series["name"], category=axis,
+                points=[
+                    {k: by_label[label][k] for k in ("label", "value", "display", "unit")}
+                    for label in labels
                 ],
             )
             leaders = [max(d["points"], key=lambda p: p["value"]) for d in data]
@@ -346,6 +404,7 @@ def general(groups, add, title):
             "chart" if f["chart"] else "statistic",
             f["chart"],
             f["emphasis"],
+            bullets=f.get("bullets"),
         )
         v.update(fields=[f["metricName"]], priority=92 if n == 0 else 72)
     if len(findings) >= 3:
@@ -401,24 +460,49 @@ def balance(result):
     slides = result["outline"]
     result["briefing"] = True
     charts = 0
-    limit = max(1, len(slides) // 3)
+    dot_next = False
+    limit = max(2, len(slides) // 3)
     for i, v in enumerate(slides):
         chart = v.get("chart")
         if v["type"] != "chart" or not chart:
             continue
         pts = chart["points"]
-        if (
-            charts < limit
-            and (not i or slides[i - 1]["type"] != "chart")
-            and not v["bullets"]
-        ):
+        if charts < limit and (not i or slides[i - 1]["type"] != "chart"):
             charts += 1
+            if not v.get("plotOverride") and v.get("plot") != "flow":
+                if TIME.match(chart.get("category", "")):
+                    v.update(plot="flow", plotOverride=True)
+                elif 2 <= len(pts) <= 8 and dot_next:
+                    v.update(plot="dot", plotOverride=True)
+                    dot_next = False
+                else:
+                    dot_next = True
             continue
-        if len(pts) <= 12 and not v["bullets"]:
+        if len(pts) <= 12 and (
+            not v["bullets"]
+            or not (
+                len(pts) <= 4
+                and len(pts) == len(v["bullets"])
+                and all(b.startswith(p["label"] + " · ") for b, p in zip(v["bullets"], pts))
+            )
+        ):
             v["type"] = "table"
             v["matrix"] = [[chart["category"], chart["name"]]] + [
                 [p["label"], p["display"]] for p in pts
             ]
+            if (
+                len(pts) <= 7
+                and isinstance(chart.get("name"), str)
+                and len(chart["name"]) <= 30
+                and isinstance(chart.get("category"), str)
+                and len(chart["category"]) <= 30
+                and all(
+                    len(str(p.get("label", ""))) <= 24
+                    and len(str(p.get("display", ""))) <= 14
+                    for p in pts
+                )
+            ):
+                v["companion"] = chart
         elif (
             len(pts) <= 4
             and len(pts) == len(v["bullets"])
@@ -433,7 +517,7 @@ def balance(result):
             v.update(type="table", bullets=[])
         else:
             continue
-        v["rationale"] = "Show the exact values for comparison."
+        v["rationale"] = "Show the exact values alongside a visual comparison."
         if v.get("baseline") is not None:
             v["baseline"].update(matrix=v["matrix"], bullets=v["bullets"])
     return result

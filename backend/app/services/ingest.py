@@ -19,6 +19,12 @@ def tag(e):
     return ET.QName(e).localname if isinstance(e.tag, str) else ""
 
 
+def _formula_text(v):
+    if hasattr(v, "text") and isinstance(v.text, str):
+        return v.text
+    return v if isinstance(v, str) else ""
+
+
 def image_data(b):
     with Image.open(io.BytesIO(b)) as im:
         if im.width * im.height > 50000000:
@@ -96,6 +102,29 @@ class Corpus:
         gap = False
 
         def finish():
+            if table is not None:
+                # Trim trailing completely empty columns (header + all rows + totals).
+                width = len(table["header"])
+                used_width = width
+                while used_width > 1:
+                    col = used_width - 1
+                    has_hdr = bool(table["header"][col])
+                    has_val = any(
+                        col < len(r["values"]) and r["values"][col]
+                        for r in table["rows"]
+                    ) or any(
+                        col < len(r["values"]) and r["values"][col]
+                        for r in table.get("totals", [])
+                    )
+                    if has_hdr or has_val:
+                        break
+                    used_width -= 1
+                if used_width < width:
+                    table["header"] = table["header"][:used_width]
+                    for r in table["rows"]:
+                        r["values"] = r["values"][:used_width]
+                    for r in table.get("totals", []):
+                        r["values"] = r["values"][:used_width]
             for j, pairs in points.items():
                 if len(pairs) < 2 or len(set(p["unit"] for p in pairs)) != 1:
                     continue
@@ -114,11 +143,12 @@ class Corpus:
                         dict(
                             id=f"C{len(self.series)+1}",
                             name=header[j],
-                            category=header[0],
+                            category=header[cat_col],
                             points=group,
                         )
                     )
 
+        cat_col = 0
         for n, r in enumerate(rows, start):
             values = ["" if x is None else str(x).strip() for x in r]
             if n in aggregates and table is not None:
@@ -142,11 +172,37 @@ class Corpus:
                         re.search(r"\d", str(x))
                         for x in (table["rows"][-1]["values"] if table["rows"] else [])
                     )
+                    or (
+                        sum(bool(x) for x in header) == 1
+                        and sum(bool(x) for x in values) >= 3
+                    )
                 )
             ):
-                finish()
+                # Reclassify leading single-cell title/subtitle banners above a wide table as metadata.
+                is_banner = (
+                    table is not None
+                    and not table.get("totals")
+                    and len(table["rows"]) <= 2
+                    and sum(bool(x) for x in header) == 1
+                    and all(
+                        sum(bool(x) for x in row["values"]) <= 1
+                        for row in table["rows"]
+                    )
+                    and sum(bool(x) for x in values) >= 3
+                )
+                if is_banner:
+                    banner_refs = set(table.get("refs", []))
+                    for row in table["rows"]:
+                        banner_refs.update(row.get("refs", []))
+                    for unit in self.units:
+                        if unit["id"] in banner_refs:
+                            unit["kind"] = "metadata"
+                    self.tables.remove(table)
+                else:
+                    finish()
                 points = {}
                 header = None
+                cat_col = 0
             gap = False
             is_head = header is None or (
                 not table["rows"]
@@ -155,6 +211,11 @@ class Corpus:
             )
             if is_head:
                 header = values
+                cat_col = (
+                    0
+                    if values and values[0]
+                    else next((idx for idx, v in enumerate(values) if v), 0)
+                )
                 table = dict(
                     file=self.name, location=place, header=header, rows=[], headerRow=n
                 )
@@ -183,10 +244,19 @@ class Corpus:
                 )
                 continue
             table["rows"].append(dict(values=values, refs=refs, row=n))
-            if not values[0]:
+            if cat_col == 0 and not (values and values[0]):
+                alt = next((idx for idx, v in enumerate(values) if v), None)
+                if (
+                    len(table["rows"]) == 1
+                    and alt is not None
+                    and alt < len(header)
+                    and header[alt]
+                ):
+                    cat_col = alt
+            if cat_col >= len(values) or not values[cat_col]:
                 continue
-            for j, x in enumerate(values[1:], 1):
-                if j >= len(header) or not header[j] or not x:
+            for j, x in enumerate(values):
+                if j == cat_col or j >= len(header) or not header[j] or not x:
                     continue
                 m = re.fullmatch(
                     r"([$€£₹]?)([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(%?)", x
@@ -194,7 +264,7 @@ class Corpus:
                 if m and math.isfinite(float(m[2].replace(",", ""))):
                     points.setdefault(j, []).append(
                         dict(
-                            label=values[0],
+                            label=values[cat_col],
                             value=float(m[2].replace(",", "")),
                             display=x,
                             unit=m[1] + m[3],
@@ -250,9 +320,33 @@ class Corpus:
         elif ext == ".xls":
             book = xlrd.open_workbook(file_contents=b)
             for sheet in book.sheets():
-                self.table(
-                    sheet.name, (sheet.row_values(i) for i in range(sheet.nrows))
-                )
+                def xls_row(i):
+                    out = []
+                    for j in range(sheet.ncols):
+                        ctype = sheet.cell_type(i, j)
+                        val = sheet.cell_value(i, j)
+                        if ctype == xlrd.XL_CELL_DATE:
+                            try:
+                                val = (
+                                    xlrd.xldate_as_datetime(val, book.datemode)
+                                    .isoformat()
+                                    .removesuffix("T00:00:00")
+                                )
+                            except Exception:
+                                pass
+                        elif ctype == xlrd.XL_CELL_BOOLEAN:
+                            val = "TRUE" if val else "FALSE"
+                        elif ctype == xlrd.XL_CELL_ERROR:
+                            self.warnings.append(
+                                f"{name} · {sheet.name} row {i+1} col {j+1} — Excel error excluded from calculations."
+                            )
+                            val = ""
+                        elif ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                            val = ""
+                        out.append(val)
+                    return out
+
+                self.table(sheet.name, (xls_row(i) for i in range(sheet.nrows)))
             self.warnings.append(
                 f"{name} — legacy XLS imports cells only. Convert to XLSX to inspect graphics."
             )
@@ -301,6 +395,18 @@ class Corpus:
                 last_row, last_col = sheet.max_row, sheet.max_column
 
             aggregates = set()
+            vertical_merges = {}
+            for rg in sheet.merged_cells.ranges:
+                if (
+                    rg.min_col == rg.max_col
+                    and rg.max_row > rg.min_row
+                    and rg.max_row - rg.min_row <= 200
+                    and rg.max_row <= last_row
+                    and rg.min_col <= last_col
+                ):
+                    anchor = (rg.min_row, rg.min_col)
+                    for rr in range(rg.min_row + 1, rg.max_row + 1):
+                        vertical_merges[(rr, rg.min_col)] = anchor
 
             def rows():
                 for row in sheet.iter_rows(max_row=last_row, max_col=last_col):
@@ -314,10 +420,10 @@ class Corpus:
                         and all(
                             re.match(
                                 r"^=\s*(?:sum|counta?|subtotal|average|min|max|aggregate)\s*\(",
-                                c.value,
+                                _formula_text(c.value),
                                 re.I,
                             )
-                            and re.search(r"\d+\s*:", c.value)
+                            and re.search(r"\d+\s*:", _formula_text(c.value))
                             for c in formulas
                         )
                         and all(
@@ -333,16 +439,29 @@ class Corpus:
                         aggregates.add(formulas[0].row)
                     for cell in row:
                         v = cell.value
+                        if v is None and (cell.row, cell.column) in vertical_merges:
+                            ar, ac = vertical_merges[(cell.row, cell.column)]
+                            src_cell = sheet.cell(ar, ac)
+                            v = (
+                                cached[sheet.title].cell(ar, ac).value
+                                if src_cell.data_type == "f"
+                                else src_cell.value
+                            )
                         where = f"{sheet.title} · {cell.coordinate}"
                         if cell.comment:
                             self.add(where + " · comment", cell.comment.text)
                         if cell.data_type == "f":
-                            self.add(where, v, "formula")
-                            formula = str(v).replace("$", "")
+                            ftext = _formula_text(v)
+                            self.add(where, ftext, "formula")
+                            formula = ftext.replace("$", "")
                             v = cached[sheet.title][cell.coordinate].value
                             # Simple same-sheet links can be read even when Excel
                             # did not save a cached result. Never execute formulas.
-                            link = re.fullmatch(r"=([A-Z]{1,3}[1-9]\d*)", formula, re.I)
+                            link = (
+                                re.fullmatch(r"=([A-Z]{1,3}[1-9]\d*)", formula, re.I)
+                                if formula
+                                else None
+                            )
                             if link:
                                 source = sheet[link[1]]
                                 if (
@@ -350,8 +469,12 @@ class Corpus:
                                     and source.value is not None
                                 ):
                                     v = source.value
-                            total = re.fullmatch(
-                                r"=SUM\(([A-Z]{1,3})(\d+):\1(\d+)\)", formula, re.I
+                            total = (
+                                re.fullmatch(
+                                    r"=SUM\(([A-Z]{1,3})(\d+):\1(\d+)\)", formula, re.I
+                                )
+                                if formula
+                                else None
                             )
                             if (
                                 total
@@ -394,20 +517,17 @@ class Corpus:
                             )
                             self.add(where, v, "metadata")
                             v = None
-                        if isinstance(v, (float, int)):
-                            if "%" in cell.number_format:
+                        if isinstance(v, (float, int)) and not isinstance(v, bool):
+                            nf = cell.number_format or ""
+                            if "%" in nf:
                                 # A quoted or escaped % is a suffix, not a multiplier.
-                                fmt = re.sub(r'"[^"]*"|\\.', "", cell.number_format)
+                                fmt = re.sub(r'"[^"]*"|\\.', "", nf)
                                 v = f"{round(v*100,10) if '%' in fmt else v}%"
                             else:
-                                currency = next(
-                                    (x for x in "₹£€$" if x in cell.number_format), None
-                                )
+                                currency = next((x for x in "₹£€$" if x in nf), None)
                                 if currency:
                                     v = currency + (
-                                        f"{v:.2f}"
-                                        if ".00" in cell.number_format
-                                        else str(v)
+                                        f"{v:.2f}" if ".00" in nf else str(v)
                                     )
                         if hasattr(v, "isoformat"):
                             v = v.isoformat().removesuffix("T00:00:00")
@@ -418,7 +538,7 @@ class Corpus:
             blocks = [range_boundaries(t.ref) for t in sheet.tables.values()]
             helper = has_records and re.fullmatch(
                 r"(overview|data dictionary|field dictionary|read ?me|legend)",
-                sheet.title.strip(),
+                re.sub(r"[_\-]+", " ", sheet.title.strip()),
                 re.I,
             )
             if not blocks and not helper:
@@ -470,11 +590,17 @@ class Corpus:
         # repeated value of one parent field in this same workbook.
         for t in tables:
             keys = [i for i, v in enumerate(t["header"]) if v]
-            if len(keys) < 2 or not t["rows"] or t.get("totals"):
+            if (
+                len(keys) < 2
+                or len(keys) > 8
+                or not t["rows"]
+                or len(t["rows"]) > 50
+                or t.get("totals")
+            ):
                 continue
             key = keys[0]
-            codes = [r["values"][key] for r in t["rows"]]
-            if "" in codes or len(codes) != len(set(codes)):
+            codes = [r["values"][key] for r in t["rows"] if key < len(r["values"])]
+            if len(codes) != len(t["rows"]) or "" in codes or len(codes) != len(set(codes)):
                 continue
             candidates = []
             for parent in tables:
@@ -487,7 +613,10 @@ class Corpus:
                 for j, field in enumerate(parent["header"]):
                     if not field:
                         continue
-                    domain = [r["values"][j] for r in parent["rows"]]
+                    domain = [
+                        r["values"][j] if j < len(r["values"]) else ""
+                        for r in parent["rows"]
+                    ]
                     values = set(domain)
                     if not set(codes).issubset(values):
                         continue

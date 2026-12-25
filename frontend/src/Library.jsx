@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { leadership } from "./design";
 import themes from "./themes.json";
 import { X, ArrowUpRight, Check, Plus, ChevronRight } from "lucide-react";
 export { themes };
@@ -98,6 +99,7 @@ export function Library({
     [draft, change] = useState(null);
   const items = [
     ...(adaptive ? [adaptive] : []),
+    ...(renderPreview && adaptive?.layout !== "meeting" ? [leadership] : []),
     ...custom,
     ...themes.filter((t) => t.category === "Studio"),
     ...themes.filter((t) => t.category !== "Studio"),

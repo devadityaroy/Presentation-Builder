@@ -1,3 +1,24 @@
+export const leadership = {
+  name: "Leadership Meet",
+  category: "Business",
+  adaptive: true,
+  edition: 0,
+  layout: "meeting",
+  title: "Leadership Meet",
+  font: "sans",
+  paper: "#000028",
+  text: "#ffffff",
+  accent: "#00ebce",
+  palette: ["#00ebce", "#00bedc", "#009999", "#ec6602"],
+  reason:
+    "Matching opening and closing slides, compact tables and side-by-side findings.",
+};
+
+export function artworkMode(engine, images) {
+  if (images !== "auto") return images;
+  return engine === "nvidia" ? engine : "local";
+}
+
 // Compose a direction from the contents. The gallery is only for manual overrides.
 function color(h, s, l) {
   const a = s * Math.min(l, 1 - l);
@@ -133,6 +154,8 @@ export function placement(t, v) {
     else if (["orbit", "arch", "frame"].includes(layout)) plot = "dot";
     else if (plot !== "flow") plot = "bar";
   }
+  // The meeting export uses editable column and bar charts.
+  if (layout === "meeting" && !v.plotOverride && plot === "dot") plot = "bar";
   const compact =
     points.length > 8 ||
     points.some((p) => p.label.length > 15) ||
@@ -173,6 +196,14 @@ export function paints(t, v) {
     cover = type === "opening",
     end = type === "closing",
     layout = t.layout;
+  if (t.layout === "meeting") {
+    const paper = v.paper || t.paper;
+    return {
+      paper,
+      ink: legible(t.text, paper),
+      accent: legible(v.accent || t.accent, paper, 3),
+    };
+  }
   if (t.name === "Leadership" && t.adaptive && !v.paper)
     return { paper: t.text, ink: t.paper, accent: v.accent || "#00ebc5" };
   const inverse =

@@ -11,6 +11,7 @@ import {
   Monitor,
   RefreshCw,
 } from "lucide-react";
+import { artworkMode } from "./design";
 import { studio } from "./studioApi";
 import { Sculpture } from "./Sculpture";
 import { Mark } from "./Library";
@@ -87,9 +88,9 @@ export function Creation({
   const sheet = files.some((f) => /\.(xlsx?|csv)$/i.test(f.name));
   const analysis =
     engine === "analysis" || (sheet && ["auto", "ai"].includes(engine));
-  const cloudArt = images === "auto" ? engine : images;
+  const cloudArt = artworkMode(engine, images);
   useEffect(() => {
-    if (engine === "ai") check();
+    if (["ai", "gemini", "nvidia"].includes(engine)) check();
   }, [engine]);
   return (
     <main className="create-grid">
@@ -178,10 +179,9 @@ export function Creation({
                 onChange={(e) => setImages(e.target.value)}
               >
                 <option value="auto">
-                  Images ·{" "}
-                  {["nvidia", "gemini"].includes(engine)
-                    ? engine.toUpperCase()
-                    : "Local art"}
+                  {engine === "nvidia"
+                    ? "Images · NVIDIA"
+                    : "Auto · Bundled artwork"}
                 </option>
                 <option value="nvidia">Generate · NVIDIA</option>
                 <option value="gemini">Generate · Gemini</option>
@@ -241,9 +241,19 @@ export function Creation({
           {report ? (
             "Rule-based Excel and template workflow"
           ) : ["nvidia", "gemini"].includes(engine) ? (
-            "Sends summaries, draft and objective to " +
-            (engine === "nvidia" ? "NVIDIA" : "Gemini") +
-            ". Provider quotas and fees may apply."
+            <>
+              {engine === "gemini" && !style && "Leadership Meet design. "}
+              {"Sends summaries, draft and objective to " +
+                (engine === "nvidia" ? "NVIDIA" : "Gemini") +
+                ". "}
+              {info &&
+              ((engine === "gemini" && info.geminiConfigured === false) ||
+                (engine === "nvidia" && info.nvidiaConfigured === false))
+                ? `Set ${engine.toUpperCase()}_API_KEY in backend/.env and restart the launcher.`
+                : engine === "gemini" && info?.geminiConfigured
+                  ? `Configured (${info.geminiModel || "gemini-helium"}). Provider quotas and fees may apply.`
+                  : "Provider quotas and fees may apply."}
+            </>
           ) : analysis ? (
             "Data analysis runs locally."
           ) : engine === "auto" ? (

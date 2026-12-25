@@ -1,6 +1,6 @@
 """Stateless generation for local guest and account projects."""
 
-import logging
+import logging, os
 from fastapi import APIRouter, UploadFile, Form, HTTPException, Depends, Header
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
@@ -41,7 +41,13 @@ r = APIRouter(prefix="/api/studio")
 
 @r.get("/status")
 def status(model=Depends(local_client)):
-    return model.status()
+    info = model.status()
+    info["geminiConfigured"] = bool((os.getenv("GEMINI_API_KEY") or "").strip())
+    info["geminiModel"] = (
+        (os.getenv("GEMINI_MODEL") or "gemini-helium").strip().removeprefix("models/")
+    )
+    info["nvidiaConfigured"] = bool((os.getenv("NVIDIA_API_KEY") or "").strip())
+    return info
 
 
 def stream(items):
@@ -173,7 +179,7 @@ def create(
             corpus["brief"] = "\n".join(instructions)
         if engine in ("analysis", "nvidia", "gemini") or spreadsheet:
             yield from finish(
-                offline(corpus, direction=objective),
+                offline(corpus, direction=objective, meeting=engine == "gemini"),
                 target,
                 brief,
                 engine,
@@ -204,7 +210,10 @@ def replan(a: dict, model=Depends(local_client)):
     if a.get("engine") == "analysis":
         return stream(
             finish(
-                offline(a["corpus"], a.get("focus", ""), a.get("instruction", "")),
+                offline(
+                    a["corpus"], a.get("focus", ""), a.get("instruction", ""),
+                    meeting=a.get("provider") == "gemini",
+                ),
                 count,
                 brief,
                 a.get("provider"),

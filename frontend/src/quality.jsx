@@ -15,6 +15,8 @@ function inspect(el, v) {
       "[data-copy],.ed-body img,.ed-marks,.ed-flow svg,.ed-trace,.imprint,.ed-axis,.ed-bar svg",
     ),
   ];
+  const meeting = el.classList.contains("meeting");
+  const margin = page.width * (meeting ? 0.032 : 0.041);
   const boxes = nodes.map((x) => x.getBoundingClientRect());
   if (ratio(el.dataset.ink, el.dataset.paper) < 4.5)
     problems.add("Low text contrast");
@@ -31,9 +33,11 @@ function inspect(el, v) {
       problems.add("Content exceeds its container");
   }
   boxes.forEach((b, i) => {
+    if (!b.width && !b.height) return;
+    const inset = nodes[i].hasAttribute("data-bleed") ? 0 : margin;
     if (
-      b.left < page.left + page.width * 0.041 ||
-      b.right > page.right - page.width * 0.041 ||
+      b.left < page.left + inset ||
+      b.right > page.right - inset ||
       b.top < body.top - 3 ||
       b.bottom > body.bottom + 3
     )

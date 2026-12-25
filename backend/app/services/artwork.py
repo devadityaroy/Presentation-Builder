@@ -72,7 +72,7 @@ def subject_for(result):
 def generate(provider, subject):
     if provider not in ("gemini", "nvidia"):
         raise LocalError("Unknown image provider.")
-    key = os.getenv(provider.upper() + "_API_KEY")
+    key = (os.getenv(provider.upper() + "_API_KEY") or "").strip()
     if not key:
         raise LocalError(f"{provider.title()} image generation needs an API key.")
     prompt = (
@@ -82,7 +82,7 @@ def generate(provider, subject):
         "Minimal composition without lettering or logos."
     )
     if provider == "nvidia":
-        model = os.getenv("NVIDIA_IMAGE_MODEL") or "flux.2-klein-4b"
+        model = (os.getenv("NVIDIA_IMAGE_MODEL") or "flux.2-klein-4b").strip()
         if model not in ("flux.3-image-klein", "flux.2-klein-4b"):
             raise LocalError("Invalid NVIDIA image model setting.")
         url = "https://ai.api.nvidia.com/v1/genai/black-forest-labs/" + model
@@ -95,7 +95,7 @@ def generate(provider, subject):
             samples=1,
         )
     else:
-        model = os.getenv("GEMINI_IMAGE_MODEL") or "gemini-3.1-flash-image"
+        model = (os.getenv("GEMINI_IMAGE_MODEL") or "gemini-3.1-flash-image").strip()
         if not re.fullmatch(r"[a-zA-Z0-9._-]+", model):
             raise LocalError("Invalid Gemini image model setting.")
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -191,6 +191,16 @@ def illustrate(result, provider):
     }
     selection = library[label]
     folder = Path(__file__).resolve().parents[1] / "art"
+    # Keep the two bookends related even when the writing provider is offline.
+    # The local business illustration is the unbranded building from the supplied
+    # reference. Source pictures and explicit image-provider choices take priority.
+    meeting = result.get("provider") == "gemini" and provider in ("local", "reuse")
+    if meeting and (
+        (provider == "local" and label in ("finance", "abstract"))
+        or (provider == "reuse" and "illustration-leadership" in assets)
+    ):
+        identifier = "illustration-leadership"
+        selection = ["leadership", *selection[1:]]
 
     def attach(slide, asset):
         slide["asset"] = asset
@@ -213,6 +223,14 @@ def illustrate(result, provider):
         attach(cover, identifier)
     used = {s.get("asset") for s in slides}
     for i, slide in enumerate(slides):
+        if (
+            meeting
+            and slide["type"] == "closing"
+            and (cover.get("asset") or "").startswith("illustration-")
+            and (not slide.get("asset") or slide["asset"].startswith("illustration-"))
+        ):
+            attach(slide, cover["asset"])
+            continue
         if slide.get("asset") or slide.get("trace"):
             continue
         if slide["type"] == "closing" and len(slides) > 2:

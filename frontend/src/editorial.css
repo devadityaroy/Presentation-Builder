@@ -996,3 +996,65 @@
   color: #fff;
   background: #007672;
 }
+
+/* Leadership Meet uses the same page coordinates as editable PowerPoint. */
+.meeting.editorial {
+  font-family: Arial, sans-serif;
+  overflow-wrap: anywhere;
+}
+.meeting .ed-body,
+.meeting .ed-lead {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.meeting .ed-lead > * {
+  margin: 0;
+  font-family: inherit;
+  line-height: 1.17;
+  letter-spacing: normal;
+  max-width: none;
+  text-wrap: wrap;
+  white-space: pre-line;
+}
+.meeting .ed-foot {
+  position: absolute;
+  bottom: 1.35cqw;
+  right: 3.333cqw;
+  justify-content: flex-start;
+  gap: 2.3cqw;
+  font-size: 0.94cqw;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.meeting-table {
+  table-layout: fixed;
+  border-collapse: collapse;
+  line-height: 1.16;
+  font-variant-numeric: tabular-nums;
+}
+.meeting-table td {
+  padding: 0.18cqw 0.62cqw;
+  border: 0.1cqw solid white;
+  vertical-align: middle;
+}
+.meeting-chart > .ed-chart {
+  display: grid;
+  height: 100%;
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+}
+.meeting-chart .ed-axis {
+  display: none;
+}
+.meeting-chart .ed-bar {
+  grid-template-columns: minmax(0, 24fr) minmax(0, 55fr) minmax(0, 21fr);
+  gap: 0.65cqw;
+  font-size: var(--labelSize);
+}
+.meeting-chart .ed-bar svg {
+  height: min(65%, 4.6cqw);
+}
+.meeting-chart .ed-flow,
+.meeting-chart .ed-flow svg {
+  height: 100%;
+}

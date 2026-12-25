@@ -1,5 +1,5 @@
 import { DeckPoster } from "./Previews";
-import { firstDirection } from "./design";
+import { firstDirection, leadership, artworkMode } from "./design";
 import { Creation, Progress } from "./Creation";
 import { studio } from "./studioApi";
 import React, { useState, useEffect, useRef } from "react";
@@ -220,14 +220,7 @@ function App() {
         const form = new FormData();
         for (const f of files) form.append("files", f);
         form.append("engine", engine);
-        form.append(
-          "images",
-          images === "auto"
-            ? ["gemini", "nvidia"].includes(engine)
-              ? engine
-              : "local"
-            : images,
-        );
+        form.append("images", artworkMode(engine, images));
         form.append("text", text);
         form.append("direction", direction);
         if (slideCount !== "") {
@@ -254,23 +247,25 @@ function App() {
         });
         const next = await api("/projects/" + draft.id);
         const adaptive =
-          result.briefing || result.register
-            ? {
-                name: "Leadership",
-                category: "Adaptive",
-                adaptive: true,
-                edition: 0,
-                title: result.outline[0].title,
-                layout: "split",
-                font: "sans",
-                paper: "#ffffff",
-                text: "#070b30",
-                accent: "#007979",
-                palette: ["#007979", "#047e97", "#db6828"],
-                reason:
-                  "A consistent navy and teal presentation with summaries, photographs and editable evidence.",
-              }
-            : firstDirection(result.outline);
+          engine === "gemini"
+            ? leadership
+            : result.briefing || result.register
+              ? {
+                  name: "Leadership",
+                  category: "Adaptive",
+                  adaptive: true,
+                  edition: 0,
+                  title: result.outline[0].title,
+                  layout: "split",
+                  font: "sans",
+                  paper: "#ffffff",
+                  text: "#070b30",
+                  accent: "#007979",
+                  palette: ["#007979", "#047e97", "#db6828"],
+                  reason:
+                    "A consistent navy and teal presentation with summaries, photographs and editable evidence.",
+                }
+              : firstDirection(result.outline);
         next.settings = {
           ...result,
           style: style || adaptive,

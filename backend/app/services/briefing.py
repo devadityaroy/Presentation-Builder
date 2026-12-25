@@ -511,13 +511,26 @@ def overview_findings(table, findings, index, add):
     rows = table["rows"]
     title = label(Path(table["file"]).stem).capitalize()
     primary = usable[0]
+    cat_summary = next(
+        (
+            f"{i['field'].replace('_', ' ')} ({i['distinct']} groups)"
+            for i in fields
+            if 2 <= i["distinct"] <= 12 and not PRIVATE.search(label(i["field"]))
+        ),
+        "",
+    )
+    opening_msg = primary["stat"]
+    if cat_summary:
+        opening_msg += f" Covers {len(rows):,} records across {cat_summary}."
+    opening_bullets = [f["stat"] for f in usable[1:4] if len(f["stat"]) < 110]
     add(
         title,
-        primary["stat"],
+        opening_msg,
         primary["notes"],
         refs(rows),
         "context",
         "opening",
+        bullets=opening_bullets[:3],
     )["priority"] = 100
     sectioned = defaultdict(list)
     for f in usable:
@@ -529,18 +542,82 @@ def overview_findings(table, findings, index, add):
     top = [v[0] for v in sectioned.values()]
     if len(top) < 3 and len(usable) >= 3:
         top = [usable[0], usable[len(usable) // 2], usable[-1]]
-    bullets = [f["stat"] for f in top[1:4] if len(f["stat"]) < 105]
+    bullets = [f["stat"] for f in top[1:5] if len(f["stat"]) < 120][:4]
+    if not bullets and len(usable) > 1:
+        bullets = [f["stat"] for f in usable[1:4] if len(f["stat"]) < 120]
     if bullets:
+        exec_msg = primary["message"]
+        if len(usable) > 1 and usable[-1]["stat"] not in exec_msg:
+            exec_msg = f"{exec_msg} {usable[-1]['stat']}"
         add(
-            "Key findings",
-            primary["message"],
+            "Executive summary · Key findings",
+            exec_msg[:260],
             primary["notes"],
             refs(rows),
             "finding",
             "essay",
             bullets=bullets,
         )["priority"] = 96
+    # Add a KPI spotlight when the primary measure has an emphasis figure.
+    if primary.get("emphasis"):
+        kpi_slide = add(
+            f"Headline figure · {label(primary['metricName'])}",
+            primary["message"],
+            primary["notes"],
+            refs(rows),
+            "finding",
+            "statistic",
+            emphasis=primary["emphasis"],
+            bullets=primary.get("bullets") or [primary["stat"]],
+        )
+        kpi_slide["priority"] = 95
+        kpi_slide["fields"] = [primary["metricName"]]
+
+    # Add a multi-column comparison table + companion chart when metrics share a dimension.
+    by_axis = defaultdict(list)
+    for f in usable:
+        g = f.get("chart")
+        if g and 2 <= len(g["points"]) <= 7:
+            by_axis[g["category"]].append(f)
+    shared = max(by_axis.values(), key=len, default=[])
+    if len(shared) >= 2:
+        picked = shared[:4]
+        axis = picked[0]["chart"]["category"]
+        row_labels = [p["label"] for p in picked[0]["chart"]["points"]]
+        lookups = [
+            {p["label"]: p["display"] for p in f["chart"]["points"]} for f in picked
+        ]
+        if all(set(lk) == set(row_labels) for lk in lookups):
+            names = [f["chart"]["name"][:28] for f in picked]
+            tbl_slide = add(
+                f"Multi-metric breakdown by {axis.lower()}",
+                f"Compares {', '.join(names[:-1])} and {names[-1]} across {len(row_labels)} {axis.lower()} groups.",
+                "\n".join(f["notes"] for f in picked),
+                refs(rows),
+                "comparison",
+                "table",
+                bullets=[f["stat"] for f in picked[:2]],
+            )
+            tbl_slide["matrix"] = [
+                [axis, *names],
+                *[[k, *[lk[k] for lk in lookups]] for k in row_labels],
+            ]
+            last_chart = dict(picked[-1]["chart"], name=names[-1])
+            if (
+                len(axis) <= 30
+                and len(names[-1]) <= 30
+                and all(
+                    len(str(p.get("label", ""))) <= 24
+                    and len(str(p.get("display", ""))) <= 14
+                    for p in last_chart["points"]
+                )
+            ):
+                tbl_slide["companion"] = last_chart
+            tbl_slide["priority"] = 94
+            tbl_slide["fields"] = [f["metricName"] for f in picked]
+
     paired = False
+    image_used = False
     for j, f in enumerate(usable):
         if paired:
             paired = False
@@ -572,9 +649,23 @@ def overview_findings(table, findings, index, add):
         else:
             layout = (
                 "chart"
-                if graph and j % 3 == 0
+                if graph and j % 3 in (0, 2)
                 else "statistic" if f["emphasis"] else "essay"
             )
+            essay_bullets = list(f.get("bullets") or [])
+            if layout == "essay" and not essay_bullets:
+                if f["stat"] and f["stat"] not in f["message"]:
+                    essay_bullets.append(f["stat"])
+                if f["notes"]:
+                    first_note = f["notes"].split(".")[0].strip()
+                    if first_note and first_note not in f["message"] and len(first_note) < 120:
+                        essay_bullets.append(first_note + ".")
+                if f.get("chart") and f["chart"].get("points"):
+                    pts = f["chart"]["points"]
+                    essay_bullets.append(
+                        f"Top group: {pts[0]['label']} ({pts[0]['display']})."
+                    )
+                essay_bullets = essay_bullets[:3]
             item = add(
                 headline,
                 f["message"],
@@ -584,20 +675,44 @@ def overview_findings(table, findings, index, add):
                 layout,
                 graph if layout == "chart" else None,
                 f["emphasis"],
-                bullets=(
-                    [f["stat"]]
-                    if layout == "essay" and f["stat"] not in f["message"]
-                    else []
-                ),
+                bullets=essay_bullets,
             )
-        item["priority"] = (87 if f in top else 68) if j % 3 != 2 else 30
+            if layout == "essay" and not image_used and len(essay_bullets) <= 3:
+                item["pictureHint"] = "team"
+                image_used = True
+        item["priority"] = (87 if f in top else 68) if j % 3 != 2 else 52
         item["fields"] = (
             [f["metricName"], pair[1]["metricName"]] if paired else [f["metricName"]]
         )
     blank = sum(a["missing"] for a in fields)
     last = usable[-1]
+    if len(usable) >= 4:
+        proc_steps = [
+            f"1. Review primary driver: {primary['stat']}",
+            f"2. Benchmark segment spread: {top[1]['stat']}" if len(top) > 1 else f"2. Validate spread: {last['stat']}",
+            (
+                f"3. Audit {blank:,} blank cells across {len(fields)} fields."
+                if blank
+                else f"3. Confirm complete coverage across all {len(rows):,} records."
+            ),
+        ]
+        proc = add(
+            "Data review & action sequence",
+            f"Three-step review path covering {len(rows):,} records and {len(fields)} indexed fields.",
+            primary["notes"] + "\n" + last["notes"],
+            refs(rows),
+            "finding",
+            "process",
+            bullets=proc_steps,
+        )
+        proc["priority"] = 89
+    closing_bullets = [f["stat"] for f in top[1:3] if len(f["stat"]) < 120]
+    if blank:
+        closing_bullets.append(
+            f"Data quality check: {blank:,} blank cells detected across {len(fields)} fields."
+        )
     add(
-        "What to take away",
+        "Summary & key takeaways",
         primary["stat"]
         + " "
         + (
@@ -609,5 +724,6 @@ def overview_findings(table, findings, index, add):
         refs(rows),
         "finding",
         "closing",
+        bullets=closing_bullets[:3],
     )["priority"] = 100
     return True

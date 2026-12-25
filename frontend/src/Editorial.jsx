@@ -1,3 +1,4 @@
+import { meetingLayout } from "./meeting.js";
 import React from "react";
 import { themes, tokens } from "./Library";
 import "./editorial.css";
@@ -355,11 +356,143 @@ function Imprint({ t }) {
     </svg>
   );
 }
+const position = ({ x, y, w, h }) => ({
+  position: "absolute",
+  left: x / 9.6 + "%",
+  top: y / 5.4 + "%",
+  width: w / 9.6 + "%",
+  height: h / 5.4 + "%",
+});
+
+function Meeting({ page, scene, v }) {
+  const { paper, ink, accent, texts, image, table, chart, footerX = 32 } = page;
+  return (
+    <div
+      className={"editorial meeting" + scene}
+      style={{
+        "--paper": paper,
+        "--fg": ink,
+        "--ink": accent,
+        "--fit": v.fit || 1,
+        "--speed": v.motion === "restrained" ? "0.38s" : "0.75s",
+      }}
+      data-ink={ink}
+      data-paper={paper}
+    >
+      <div className="ed-body" data-check>
+        {image && (
+          <img
+            src={image.data}
+            data-visual="photo"
+            data-bleed={image.bleed || undefined}
+            style={{
+              ...position(image),
+              objectFit: image.cover ? "cover" : "contain",
+            }}
+            alt={v.title}
+          />
+        )}
+        <div className="ed-lead">
+          {texts.map((item, i) => {
+            const Tag =
+              item.tag === "h2" ? "h2" : item.tag === "p" ? "p" : "div";
+            return (
+              <Tag
+                key={i}
+                data-copy
+                style={{
+                  ...position(item),
+                  fontSize: item.size / 9.6 + "cqw",
+                  fontWeight: item.bold ? 700 : 400,
+                  color: item.color,
+                  background: item.fill,
+                  textAlign: item.align,
+                  ...(item.fill || item.tag === "stat"
+                    ? {
+                        display: "flex",
+                        alignItems: "center",
+                        paddingInline: item.fill ? "1cqw" : 0,
+                      }
+                    : {}),
+                }}
+              >
+                {item.value}
+              </Tag>
+            );
+          })}
+        </div>
+        {table && (
+          <table
+            className="meeting-table"
+            data-visual="table"
+            style={{ ...position(table), fontSize: table.size / 9.6 + "cqw" }}
+          >
+            <colgroup>
+              {table.widths.map((w, j) => (
+                <col key={j} style={{ width: (w / table.w) * 100 + "%" }} />
+              ))}
+            </colgroup>
+            <tbody>
+              {table.cells.map((row, i) => (
+                <tr key={i} style={{ height: table.heights[i] / 9.6 + "cqw" }}>
+                  {row.map((cell, j) => (
+                    <td
+                      key={j}
+                      style={{
+                        color: cell.color,
+                        background: cell.fill,
+                        fontWeight: cell.bold ? 700 : 400,
+                        textAlign: cell.align,
+                      }}
+                    >
+                      <div data-copy>{cell.value}</div>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {chart && (
+          <div
+            className="meeting-chart"
+            data-visual="chart"
+            data-check
+            style={{
+              ...position(chart),
+              "--rows": chart.data.points.length,
+              "--labelSize":
+                chart.data.points.length > 8 || chart.h < 240
+                  ? "1.25cqw"
+                  : "1.4cqw",
+            }}
+          >
+            <Bars chart={chart.data} plot={chart.plot} accent={accent} />
+          </div>
+        )}
+      </div>
+      <div className="ed-foot" style={{ left: footerX / 9.6 + "%" }}>
+        <b>Page {page.page}</b>
+        <span>{page.source}</span>
+      </div>
+    </div>
+  );
+}
+
 export function Editorial({ p, v, play }) {
   const t = p.settings.style || themes[0],
     type = v.type,
     cover = type === "opening",
     end = type === "closing";
+  const meeting = meetingLayout(p, v);
+  if (meeting)
+    return (
+      <Meeting
+        page={meeting}
+        v={v}
+        scene={play && v.motion !== "none" ? " ed-live" : ""}
+      />
+    );
   const { layout, plot, side, compact: dense } = placement(t, v);
   const { paper, ink, accent } = paints(t, v);
   const pic =

@@ -1,3 +1,4 @@
+import { meetingSlide } from "./meetingNative.js";
 import { savePowerPoint } from "./powerMotion.js";
 import { placement, paints, heatColor } from "./design.js";
 import PowerPoint from "pptxgenjs";
@@ -32,6 +33,7 @@ export async function editable(p, photo, blob = false) {
         });
     };
     if (v.editorial) {
+      if (await meetingSlide(slide, p, v)) continue;
       const visual =
         (t === "opening" || t === "closing" || t === "image") &&
         p.settings.corpus.assets[v.asset];

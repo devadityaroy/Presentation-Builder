@@ -1,3 +1,4 @@
+import { companionChart } from "./meeting.js";
 import { strToU8, strFromU8, zlibSync, unzlibSync } from "fflate";
 // Only include displayed series and table cells. Never encode whole projects.
 export function publicDeck(p) {
@@ -63,6 +64,10 @@ export function publicDeck(p) {
         ...result,
         editorial,
         matrix: type === "table" ? v.matrix : undefined,
+        companion:
+          type === "table" && p.settings.style?.layout === "meeting"
+            ? companionChart(v)
+            : undefined,
         heat: v.heat,
         section: v.section,
         side: v.side,

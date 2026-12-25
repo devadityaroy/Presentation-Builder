@@ -129,54 +129,84 @@ def analyze_table(table, focus):
             c["mixed"] = True
             continue
         insights.append(finding(c, columns, rows, focus))
-    if not insights or focus == "Composition":
-        for c in labels:
-            if (
-                PRIVATE.search(plain(c["name"]))
-                or not c["counts"]
-                or c["identifier"]
-                and len(labels) > 1
-            ):
-                continue
-            counts = c["counts"]
-            if len(counts) == len(rows) and len(rows) > 10:
-                continue
-            if max(map(len, counts)) > 46:
-                continue
-            top = counts.most_common(7)
-            keys = {k for k, _ in top}
-            pts = [
-                point(k, Decimal(n), "", [r for r in rows if cell(r, c["i"]) == k])
-                for k, n in top
+    cat_limit = len(labels) if (not insights or focus == "Composition") else 3
+    added_cats = 0
+    for c in labels:
+        if added_cats >= cat_limit:
+            break
+        if (
+            PRIVATE.search(plain(c["name"]))
+            or not c["counts"]
+            or c["identifier"]
+            and len(labels) > 1
+        ):
+            continue
+        counts = c["counts"]
+        if len(counts) == len(rows) and (len(rows) > 10 or bool(insights)):
+            continue
+        if insights and (
+            not (2 <= len(counts) <= 8)
+            or c["identifier"]
+            or re.match(r"^(month|period|quarter|day|week|year|date|fy)$", c["name"], re.I)
+        ):
+            continue
+        if max(map(len, counts)) > 46:
+            continue
+        top = counts.most_common(7)
+        keys = {k for k, _ in top}
+        pts = [
+            point(k, Decimal(n), "", [r for r in rows if cell(r, c["i"]) == k])
+            for k, n in top
+        ]
+        if len(counts) > len(top):
+            rest = [
+                r for r in rows if cell(r, c["i"]) and cell(r, c["i"]) not in keys
             ]
-            if len(counts) > len(top):
-                rest = [
-                    r for r in rows if cell(r, c["i"]) and cell(r, c["i"]) not in keys
-                ]
-                pts.append(point("Remaining categories", Decimal(len(rest)), "", rest))
-            if c["missing"]:
-                pts.append(
-                    point(
-                        "(Blank)",
-                        Decimal(c["missing"]),
-                        "",
-                        [r for r in rows if not cell(r, c["i"])],
-                    )
-                )
-            msg = f"{len(counts):,} distinct values in {len(rows):,} records. {top[0][0]} appears {top[0][1]:,} times."
-            insights.append(
-                dict(
-                    title="Records by " + c["name"].lower(),
-                    message=msg,
-                    notes=msg,
-                    chart=dict(name="Records", category=c["name"], points=pts),
-                    emphasis="",
-                    kind="comparison",
-                    rows=rows,
-                    stat=msg,
-                    metricName=c["name"],
+            pts.append(point("Remaining categories", Decimal(len(rest)), "", rest))
+        if c["missing"]:
+            pts.append(
+                point(
+                    "(Blank)",
+                    Decimal(c["missing"]),
+                    "",
+                    [r for r in rows if not cell(r, c["i"])],
                 )
             )
+        share = top[0][1] / max(1, len(rows))
+        msg = (
+            f"{len(counts):,} distinct values across {len(rows):,} records; "
+            f"{top[0][0]} leads with {top[0][1]:,} ({share:.1%})."
+        )
+        cat_bullets = [
+            f"Top group: {top[0][0]} · {top[0][1]:,} records ({share:.1%}).",
+            *(
+                [
+                    f"Second group: {top[1][0]} · {top[1][1]:,} records ({top[1][1] / max(1, len(rows)):.1%})."
+                ]
+                if len(top) > 1
+                else []
+            ),
+            *(
+                [f"Lowest shown: {top[-1][0]} · {top[-1][1]:,} records."]
+                if len(top) > 2
+                else []
+            ),
+        ]
+        insights.append(
+            dict(
+                title="Composition by " + c["name"].lower(),
+                message=msg,
+                notes=msg,
+                chart=dict(name="Records", category=c["name"], points=pts),
+                emphasis="",
+                kind="comparison",
+                rows=rows,
+                stat=msg,
+                bullets=cat_bullets,
+                metricName=c["name"],
+            )
+        )
+        added_cats += 1
     if not insights:
         ranked = max(columns, key=lambda c: len(c["counts"]))
         msg = f"{ranked['name']} contains {len(ranked['counts']):,} distinct values and {ranked['missing']:,} blanks."
@@ -196,7 +226,79 @@ def analyze_table(table, focus):
     return insights, columns
 
 
-def offline(corpus, focus="", direction="", reason=""):
+def meeting_sections(units, add):
+    """Preserve the author's headings and action order in structured notes."""
+    sections = []
+    explicit = any(
+        u["kind"].lower().startswith("heading")
+        or re.search(r"(?m)^\s*#{1,6}\s+", u["text"])
+        for u in units
+    )
+    for unit in units:
+        for raw in unit["text"].splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            is_heading = (
+                unit["kind"].lower().startswith("heading")
+                or unit["kind"].lower() == "title"
+                or re.match(r"^#{1,6}\s+", line)
+                or (
+                    not explicit
+                    and not unit["kind"].lower().startswith("list")
+                    and len(line) <= 72
+                    and len(line.split()) <= 8
+                    and line[0].isupper()
+                    and not re.search(r"[.!?;]$", line)
+                )
+            )
+            if is_heading:
+                sections.append((re.sub(r"^#{1,6}\s+", "", line).rstrip(":"), unit, []))
+            elif sections:
+                sections[-1][2].append((unit, re.sub(r"^[-*•]\s+", "", line)))
+            else:
+                return False
+    # Ambiguous lists and unstructured prose use the usual sentence ranking.
+    if len(sections) < 2 or any(not items for _, _, items in sections[1:]):
+        return False
+    if any(
+        not name or len(name) > 95 or any(len(s) > 210 for _, s in items)
+        for name, _, items in sections
+    ):
+        return False
+    name, heading, first = sections[0]
+    intro, subtitle = first[0] if first else (sections[1][1], sections[1][0])
+    add(
+        name, subtitle, name + "\n" + subtitle,
+        [heading["id"], intro["id"]], "context", "opening",
+    )
+    for index, (name, heading, items) in enumerate(sections):
+        if not index:
+            items = items[1:]
+            name = "Overview"
+        # Distribute the section evenly so a fifth point never sits alone.
+        pages = math.ceil(len(items) / 4)
+        for page in range(pages):
+            start = math.ceil(page * len(items) / pages)
+            stop = math.ceil((page + 1) * len(items) / pages)
+            chunk = items[start:stop]
+            lines = [s for _, s in chunk]
+            last = index == len(sections) - 1 and page == pages - 1
+            slide = add(
+                name if not page else f"{name} ({page + 1})",
+                lines[0],
+                "\n".join(lines),
+                [heading["id"], *[u["id"] for u, _ in chunk]],
+                "context",
+                "closing" if last and sum(map(len, lines)) <= 285 else "essay",
+                bullets=lines[1:],
+            )
+            if index:
+                slide["keepHeadline"] = True
+    return True
+
+
+def offline(corpus, focus="", direction="", reason="", meeting=False):
     yield event("Understand sources", "Profiling every column, row and source passage")
     from .register import register
     from .timetable import describe
@@ -388,6 +490,20 @@ def offline(corpus, focus="", direction="", reason=""):
     # No inference fallback for documents. Rank original sentences by cross-source
     # term frequency, keep source order, and leave every passage in the index.
     prose = [u for u in originals if u["kind"] != "image" and u != heading]
+    if (
+        meeting
+        and not slides
+        and originals
+        and len(corpus["files"]) == 1
+        and all(not u["asset"] for u in originals)
+        and (
+            originals[0]["file"] == "Brief"
+            or originals[0]["file"].lower().endswith((".md", ".txt", ".docx"))
+        )
+        and meeting_sections(originals, add)
+    ):
+        title = slides[0]["title"]
+        prose = []
     if prose:
         ending = slides.pop() if slides and slides[-1]["type"] == "closing" else None
         terms = lambda s: set(re.findall(r"\w{4,}", s.casefold()))

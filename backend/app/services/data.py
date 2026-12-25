@@ -119,7 +119,9 @@ def parse(name, b):
                 [
                     (
                         str(round(c.value * 100, 6)) + "%"
-                        if "%" in c.number_format and isinstance(c.value, (float, int))
+                        if "%" in (c.number_format or "")
+                        and isinstance(c.value, (float, int))
+                        and not isinstance(c.value, bool)
                         else normalize(c.value)
                     )
                     for c in row
@@ -128,7 +130,8 @@ def parse(name, b):
             ]
             for rg in ws.merged_cells.ranges:
                 for i, j in rg.cells:
-                    raw[i - 1][j - 1] = raw[rg.min_row - 1][rg.min_col - 1]
+                    if 0 <= i - 1 < len(raw) and 0 <= j - 1 < len(raw[i - 1]):
+                        raw[i - 1][j - 1] = raw[rg.min_row - 1][rg.min_col - 1]
             sheets[ws.title] = raw
     elif ext == ".xls":
         sheets = {
