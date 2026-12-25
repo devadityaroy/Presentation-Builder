@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/annotated_image.png" alt="AutoDeck Studio home screen with a ribbon graphic, the heading “What’s your story?” and a box for a brief or files" width="100%">
+  <img src="Media/annotated_image.png" alt="AutoDeck Studio home screen with a ribbon graphic, the heading “What’s your story?” and a box for a brief or files" width="100%">
 </p>
 
 # AutoDeck Studio
