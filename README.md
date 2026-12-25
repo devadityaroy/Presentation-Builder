@@ -1,6 +1,5 @@
 <p align="center">
-  <img src="<img width="1851" height="1157" alt="annotated_image" src="https://github.com/user-attachments/assets/f29a6da4-6c42-4788-a864-2d2029c6b216" />
-" alt="AutoDeck Studio home screen with a ribbon graphic, the heading “What’s your story?” and a box for a brief or files" width="100%">
+  <img src="media/annotated_image.png" alt="AutoDeck Studio home screen with a ribbon graphic, the heading “What’s your story?” and a box for a brief or files" width="100%">
 </p>
 
 # AutoDeck Studio
@@ -31,14 +30,6 @@ flowchart LR
     D --> E[Build and check slides]
     E --> F[Present or export]
 ```
-
-### 1. Review the storyboard
-
-![Storyboard showing record coverage, the planned slides and the narrative summary](docs/screenshots/storyboard.jpg)
-
-### 2. Edit, check and export
-
-![Slide editor showing a sales chart, speaker notes, slide thumbnails and the edit panel](docs/screenshots/editor.jpg)
 
 ## Quick start
 
