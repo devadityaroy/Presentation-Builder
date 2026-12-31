@@ -5,9 +5,7 @@ import { Storyboard, StudioInspector, Evidence } from "./Storyboard";
 import { Progress } from "./Creation";
 import { studio, context, revise, label } from "./studioApi";
 import { TemplateBrowser } from "./Previews";
-import { firstDirection } from "./design";
-import { Dialog } from "./Library";
-import { placement } from "./design";
+import { firstDirection, placement, pickTemplate } from "./design";
 import { choices } from "./Editorial";
 import { proof } from "./quality";
 import { onDevice } from "./ondevice";
@@ -15,7 +13,7 @@ import { prepare, charts, make, insight, matchArt } from "./plan";
 import { guest } from "./local";
 import { Outline } from "./Outline";
 import { Mode, notify } from "./main";
-import { Library, themes, Mark, art } from "./Library";
+import { Library, themes, Mark, Dialog, art } from "./Library";
 import { Share } from "./share.jsx";
 import {
   ArrowLeft,
@@ -32,12 +30,36 @@ import {
   Clapperboard,
   ChevronLeft,
   ChevronRight,
+  Lock,
+  LockOpen,
+  CheckCircle2,
+  Circle,
+  Search,
 } from "lucide-react";
 import { Versions } from "./Versions";
 import { Export } from "./Export";
 import { Player, Options } from "./Motion";
 import { Theme } from "./Theme";
+import {
+  agendaPosition,
+  agendaSlide,
+  deckSeconds,
+  estimateLabel,
+  normaliseProject,
+  normaliseSlide,
+  QUICK_SLIDES,
+  quickSlide,
+  replaceInSlides,
+  slideSeconds,
+} from "./features";
+import {
+  AuditDialog,
+  BriefDialog,
+  FindReplace,
+  ShortcutsDialog,
+} from "./StudioTools";
 import React, { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { api, headers, base } from "./main";
 import { Canvas, colors, types, number } from "./Canvas";
@@ -77,23 +99,35 @@ function syncText(p) {
       : "";
   }
 }
+const TONES = [
+  ["", "Theme default"],
+  ["#0d1426", "Midnight ink"],
+  ["#f8fafc", "Paper white"],
+  ["#f4ead8", "Warm sand"],
+  ["#eef3f8", "Cool mist"],
+  ["#e6f4ee", "Soft sage"],
+];
 const useStore = create((set) => ({
   p: null,
   past: [],
   future: [],
   load: (p) => {
-    if (p) syncText(p);
+    if (p) {
+      normaliseProject(p);
+      syncText(p);
+    }
     set({ p, past: [], future: [], dirty: false });
   },
   edit: (fn, verified = false) =>
     set((s) => {
       let p = structuredClone(s.p);
       fn(p);
-      if (p.settings.corpus && !verified) {
+      normaliseProject(p);
+      if (p.settings?.corpus && !verified) {
         delete p.settings.quality;
         p.slides.forEach((v, j) => {
           v.number = j + 1;
-          v.sourceLine = label(p, v);
+          try { v.sourceLine = label(p, v); } catch { v.sourceLine = v.sourceLine || ""; }
           delete v.audit;
         });
       }
@@ -134,6 +168,92 @@ export default function Workspace({ id, close, seed, design = false }) {
     [problem, fail] = useState(""),
     [dataOpen, expand] = useState(false);
   const [replay, playAgain] = useState(0);
+  useEffect(() => {
+    if (!replay) return;
+    const t = setTimeout(() => playAgain(0), 1400);
+    return () => clearTimeout(t);
+  }, [replay]);
+  const [view, setView] = useState("stage");
+  const [railQuery, setRailQuery] = useState("");
+  const [railFilter, setRailFilter] = useState("all");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState("");
+  const [findOpen, setFindOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [pngBusy, setPngBusy] = useState(false);
+  const [seedColor, setSeedColor] = useState(
+    () => localStorage.getItem("autodeck.seed") || "cobalt",
+  );
+  const shortcutRef = useRef({});
+  useEffect(() => {
+    document.body.dataset.seed = seedColor;
+    localStorage.setItem("autodeck.seed", seedColor);
+  }, [seedColor]);
+  useEffect(() => {
+    const onKey = (e) => {
+      const s = shortcutRef.current || {};
+      const target = e.target;
+      const typing =
+        target &&
+        typeof target.closest === "function" &&
+        target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']");
+      const mod = e.metaKey || e.ctrlKey;
+      const key = String(e.key || "").toLowerCase();
+      if (key === "escape") {
+        if (paletteOpen) {
+          e.preventDefault();
+          setPaletteOpen(false);
+          setCmdQuery("");
+          return;
+        }
+        if (dataOpen) {
+          e.preventDefault();
+          expand(false);
+          return;
+        }
+      }
+      if (mod && key === "k") {
+        if (s.blocked && !paletteOpen) return;
+        e.preventDefault();
+        setPaletteOpen((x) => {
+          if (x) setCmdQuery("");
+          return !x;
+        });
+        return;
+      }
+      if (mod && key === "f") {
+        if (s.blocked || typing) return;
+        e.preventDefault();
+        setFindOpen(true);
+        return;
+      }
+      if (key === "?" && !typing && !mod && !e.altKey) {
+        if (s.blocked) return;
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      if (mod && key === "d" && !typing) {
+        if (s.blocked) return;
+        e.preventDefault();
+        s.duplicate?.();
+        return;
+      }
+      if (e.altKey && !mod && !typing && ["arrowleft", "arrowright"].includes(key)) {
+        if (s.blocked) return;
+        e.preventDefault();
+        const next = Math.max(
+          0,
+          Math.min((s.count || 1) - 1, (s.index || 0) + (key === "arrowright" ? 1 : -1)),
+        );
+        if (next !== s.index) s.choose?.(next);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [paletteOpen, dataOpen]);
   const [rowPage, setPage] = useState(0);
   const [index, go] = useState(0),
     [sheet, tab] = useState(0),
@@ -182,11 +302,24 @@ export default function Workspace({ id, close, seed, design = false }) {
   }
   useEffect(() => {
     if (dirty) {
-      let t = setTimeout(save, 2000);
+      let t = setTimeout(() => {
+        save().catch(() => {});
+      }, 2000);
       return () => clearTimeout(t);
     }
   }, [p, dirty]);
   async function run(action, instruction = "") {
+    if (action === "slide" && p.slides[i]?.locked) {
+      notify("This slide is locked. Unlock it before regenerating.");
+      return;
+    }
+    if (
+      ["deck", "build", "plan", "design", "arrange", "repair"].includes(action) &&
+      p.slides.some((s) => s.locked)
+    ) {
+      notify("Unlock locked slides before running deck-wide changes.");
+      return;
+    }
     const c = (controller.current = new AbortController());
     progress({ stage: "Plan narrative", detail: "Preparing a local revision" });
     try {
@@ -240,6 +373,7 @@ export default function Workspace({ id, close, seed, design = false }) {
             ...context(p),
             engine: p.settings.engine,
             provider: p.settings.provider,
+            imagesOff: p.settings.imagesOff,
             count: p.settings.target,
             focus: instruction,
             instruction: [p.settings.direction, instruction]
@@ -326,7 +460,7 @@ export default function Workspace({ id, close, seed, design = false }) {
     );
   if (!p || p.id !== id)
     return (
-      <main className="empty">
+      <main className="work-loading" role="status">
         <Mark />
         <h2>Preparing your slides…</h2>
       </main>
@@ -336,32 +470,176 @@ export default function Workspace({ id, close, seed, design = false }) {
     v = slides[i],
     k = Math.min(sheet, p.data.length - 1),
     d = p.data[k],
-    set = (patch) => edit((o) => Object.assign(o.slides[i], patch)),
+    set = (patch) =>
+      edit((o) => {
+        const slide = o.slides[i];
+        if (!slide) return;
+        const keys = Object.keys(patch || {});
+        const allowLocked = keys.length && keys.every((k) => ["locked", "reviewed"].includes(k));
+        if (slide.locked && !allowLocked) return;
+        Object.assign(slide, patch);
+      }),
     grid = (fn) => {
       pick([]);
       edit((o) => {
         fn(o.data[k]);
         o.slides
-          .filter((a) => a.ai && a.d === k)
+          .filter((a) => a.ai && a.d === k && !a.locked)
           .forEach((a) => (a.review = true));
       });
     };
   const choose = (j) => {
     go(j);
-    tab(slides[j]?.d || 0);
+    setView("stage");
+    const nextD = slides[j]?.d;
+    tab(Number.isFinite(nextD) && nextD >= 0 ? nextD : 0);
     pick([]);
+    playAgain(0);
   };
-  const health = async (action) => {
-    if (dirty && action === "fix") {
-      pick([]);
-      await health("scan");
-      return alert(
-        "Data changed. Review the updated issues and select fixes again.",
+  const duplicateCurrent = () => {
+    if (!v) return;
+    if (v.locked) return notify("Unlock this slide before duplicating it.");
+    edit((o) =>
+      o.slides.splice(i + 1, 0, {
+        ...structuredClone(v),
+        origin: crypto.randomUUID(),
+        reviewed: false,
+      }),
+    );
+    go(i + 1);
+  };
+  const toggleLock = () => {
+    if (!v) return;
+    set({ locked: !v.locked });
+    notify(
+      v.locked
+        ? "Slide unlocked."
+        : "Slide locked. Edits and deck-wide tools skip it.",
+    );
+  };
+  const toggleReviewed = () => {
+    if (!v) return;
+    set({ reviewed: !v.reviewed });
+    notify(
+      v.reviewed
+        ? "Marked as still needing review."
+        : "Slide marked as reviewed.",
+    );
+  };
+  const addQuick = (kind, menu) => {
+    menu?.removeAttribute("open");
+    const next = normaliseSlide(quickSlide(kind, crypto.randomUUID()));
+    edit((o) => o.slides.splice(i + 1, 0, next));
+    go(i + 1);
+    focus("Edit");
+  };
+  const addAgenda = () => {
+    const existing = slides.findIndex((s) => s.agenda);
+    if (existing >= 0) {
+      if (slides[existing].locked)
+        return notify("Unlock the existing agenda slide first.");
+      const next = agendaSlide(
+        slides,
+        slides[existing].origin || "agenda-" + crypto.randomUUID(),
       );
+      if (!next) return notify("Add at least two titled slides first.");
+      edit((o) => {
+        o.slides[existing] = next;
+      });
+      go(existing);
+      notify("Agenda refreshed from the slide titles.");
+      return;
     }
-    await save();
-    load(await req("/health/" + d.id + "/" + action, selected));
-    pick([]);
+    const next = agendaSlide(slides, "agenda-" + crypto.randomUUID());
+    if (!next) return notify("Add at least two titled slides first.");
+    const at = agendaPosition(slides);
+    edit((o) => o.slides.splice(at, 0, next));
+    go(at);
+    notify("Agenda inserted after the opening.");
+  };
+  const replaceAcrossDeck = (query, replacement, opts) => {
+    const result = replaceInSlides(p.slides, query, replacement, opts);
+    if (!result.replaced) {
+      notify(
+        result.lockedMatches
+          ? "Those matches are on locked slides. Unlock them first."
+          : "No matches to replace.",
+      );
+      return;
+    }
+    edit((o) => {
+      o.slides = result.slides;
+    });
+    notify(
+      `Replaced ${result.replaced} ${result.replaced === 1 ? "match" : "matches"} across ${result.changedSlides} ${result.changedSlides === 1 ? "slide" : "slides"}.` +
+        (result.lockedMatches
+          ? ` Skipped ${result.lockedMatches} inside locked slides.`
+          : ""),
+    );
+  };
+  const pngName = () => "Slide-" + String(i + 1).padStart(2, "0") + ".png";
+  async function currentPng() {
+    const { renderSlide } = await import("./render");
+    return renderSlide(p, i);
+  }
+  async function downloadCurrentPng() {
+    if (pngBusy) return;
+    setPngBusy(true);
+    try {
+      const data = await currentPng();
+      const { downloadBlob } = await import("./render");
+      downloadBlob(await (await fetch(data)).blob(), pngName());
+      notify("Slide downloaded as PNG.");
+    } catch (e) {
+      notify(e.message || "Could not render this slide.");
+    } finally {
+      setPngBusy(false);
+    }
+  }
+  async function copyCurrentPng() {
+    if (pngBusy) return;
+    setPngBusy(true);
+    let data;
+    try {
+      data = await currentPng();
+      const blob = await (await fetch(data)).blob();
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined")
+        throw Error("Clipboard images are not supported in this browser.");
+      await navigator.clipboard.write([
+        new ClipboardItem({ "image/png": blob }),
+      ]);
+      notify("Slide copied to clipboard as PNG.");
+    } catch (e) {
+      if (data) {
+        try {
+          const { downloadBlob } = await import("./render");
+          downloadBlob(await (await fetch(data)).blob(), pngName());
+          notify("Clipboard images are unavailable here — slide downloaded as PNG.");
+        } catch (err) {
+          notify(err.message || e.message || "Could not copy this slide.");
+        }
+      } else notify(e.message || "Could not render this slide.");
+    } finally {
+      setPngBusy(false);
+    }
+  }
+  const health = async (action) => {
+    try {
+      if (dirty && action === "fix") {
+        pick([]);
+        await health("scan");
+        return alert(
+          "Data changed. Review the updated issues and select fixes again.",
+        );
+      }
+      await save();
+      load(await req("/health/" + d.id + "/" + action, selected));
+      pick([]);
+    } catch (e) {
+      notify(e.message || "Could not update data health.");
+    } finally {
+      pick([]);
+    }
   };
   const page = Math.min(
     rowPage,
@@ -384,13 +662,34 @@ export default function Workspace({ id, close, seed, design = false }) {
     : source
       ? types
       : ["title", "image", "diagram", "comparison", "text", "conclusion"];
+  shortcutRef.current = {
+    blocked: !!(
+      !v ||
+      step ||
+      panel ||
+      dataOpen ||
+      paletteOpen ||
+      findOpen ||
+      shortcutsOpen ||
+      briefOpen ||
+      auditOpen
+    ),
+    index: i,
+    count: slides.length,
+    choose,
+    duplicate: duplicateCurrent,
+  };
+  const reviewCount = slides.filter((s) => s.reviewed).length;
+  const deckEstimate = deckSeconds(slides);
   return (
-    <div className="work">
+    <div className={v ? "work" : "work planning"}>
       <div className="tools row">
         <button
           aria-label="Back to decks"
           onClick={async () => {
-            if (dirty) await save();
+            if (dirty) {
+              try { await save(); } catch (err) { notify(err.message); return; }
+            }
             close();
           }}
         >
@@ -407,6 +706,33 @@ export default function Workspace({ id, close, seed, design = false }) {
           <Redo />
         </button>
         <button onClick={save}>Save</button>
+        {v && <>
+        <button
+          className="soft"
+          title="Command Palette (⌘K / Ctrl+K)"
+          onClick={() => setPaletteOpen(true)}
+        >
+          ⌘K Actions
+        </button>
+        <button
+          title="Find & replace across the deck (⌘F)"
+          onClick={() => setFindOpen(true)}
+        >
+          <Search /> Find
+        </button>
+        <button
+          title="Open the executive brief"
+          onClick={() => setBriefOpen(true)}
+        >
+          <FileText /> Brief
+        </button>
+        <button
+          title="Run the instant deck audit"
+          onClick={() => setAuditOpen(true)}
+        >
+          <CheckCircle2 /> Audit
+        </button>
+        </>}
         <Mode />
         {d && (
           <button onClick={() => expand(!dataOpen)}>
@@ -439,11 +765,6 @@ export default function Workspace({ id, close, seed, design = false }) {
                 <Palette /> Templates
               </button>
             )}
-            {panel === "templates" && v.editorial && (
-              <Dialog wide close={() => show("")}>
-                <TemplateBrowser p={p} i={i} apply={applyDesign} expanded />
-              </Dialog>
-            )}
             <button onClick={() => show("share")}>
               <Share2 />
               Share
@@ -456,12 +777,17 @@ export default function Workspace({ id, close, seed, design = false }) {
               <Download />
               Export
             </button>
-            {panel === "play" && <Player {...{ p, i, show }} />}
-            {panel === "share" && <Share {...{ p, show }} />}
-            {panel === "export" && <Export {...{ save, path, show, p }} />}
           </>
         )}
       </div>
+      {v && panel === "templates" && v.editorial && (
+        <Dialog wide close={() => show("")}>
+          <TemplateBrowser p={p} i={i} apply={applyDesign} expanded />
+        </Dialog>
+      )}
+      {v && panel === "play" && <Player key={p.id + ":" + i} {...{ p, i, show }} />}
+      {v && panel === "share" && <Share {...{ p, save, path, show }} />}
+      {v && panel === "export" && <Export {...{ save, path, show, p }} />}
       {!v ? (
         p.settings.corpus ? (
           <Storyboard {...{ p, edit, run }} />
@@ -473,45 +799,114 @@ export default function Workspace({ id, close, seed, design = false }) {
           <aside className="rail">
             <div className="row">
               <h3 className="grow">Slides</h3>
-              <small>{slides.length}</small>
+              <small title={"Estimated speaking time " + estimateLabel(deckEstimate)}>
+                {slides.length}
+              </small>
             </div>
             {p.settings.corpus && <Arrange p={p} run={run} />}
-            <button
-              className="soft add"
-              onClick={() => {
-                edit((o) =>
-                  o.slides.splice(
-                    i + 1,
-                    0,
-                    v.editorial
-                      ? {
-                          ...make("New idea", "essay"),
-                          origin: crypto.randomUUID(),
-                          editorial: true,
-                          d: -1,
-                          refs: [],
-                          evidence: [],
-                          role: "body",
-                          purpose: "",
-                          bridge: "",
-                        }
-                      : make("New idea"),
-                  ),
-                );
-                go(i + 1);
-                focus("Edit");
-              }}
-            >
-              <Plus /> Add slide
-            </button>
-            {slides.map((a, j) => (
+            {v.editorial ? (
+              <details className="quick-add">
+                <summary className="soft add">
+                  <Plus /> Add slide
+                </summary>
+                <div className="quick-add-menu">
+                  {QUICK_SLIDES.map((item) => (
+                    <button
+                      type="button"
+                      key={item.key}
+                      onClick={(e) =>
+                        addQuick(item.key, e.currentTarget.closest("details"))
+                      }
+                    >
+                      <b>{item.label}</b>
+                      <small>{item.hint}</small>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.closest("details")?.removeAttribute("open");
+                      addAgenda();
+                    }}
+                  >
+                    <b>Agenda</b>
+                    <small>Auto-built from slide titles</small>
+                  </button>
+                </div>
+              </details>
+            ) : (
+              <button
+                className="soft add"
+                onClick={() => {
+                  edit((o) =>
+                    o.slides.splice(i + 1, 0, make("New idea")),
+                  );
+                  go(i + 1);
+                  focus("Edit");
+                }}
+              >
+                <Plus /> Add slide
+              </button>
+            )}
+            <div className="rail-filter">
+              <input
+                aria-label="Filter slides"
+                placeholder="Filter slides…"
+                value={railQuery}
+                onChange={(e) => setRailQuery(e.target.value)}
+              />
+              <div className="row">
+                {[
+                  ["all", "All"],
+                  ["chart", "Charts"],
+                  ["table", "Tables"],
+                  ["text", "Text"],
+                  ["review", "To review"],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={railFilter === key ? "active" : ""}
+                    onClick={() => setRailFilter(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="slide-strip">
+            {slides
+              .map((a, j) => ({ a, j }))
+              .filter(({ a }) => {
+                const matchFilter =
+                  railFilter === "all" ||
+                  (railFilter === "chart" && a.type === "chart") ||
+                  (railFilter === "table" && a.type === "table") ||
+                  (railFilter === "text" &&
+                    !["chart", "table"].includes(a.type)) ||
+                  (railFilter === "review" && !a.reviewed);
+                const q = railQuery.trim().toLowerCase();
+                const matchText =
+                  !q ||
+                  a.title?.toLowerCase().includes(q) ||
+                  a.message?.toLowerCase().includes(q);
+                return matchFilter && matchText;
+              })
+              .map(({ a, j }) => (
               <button
                 key={j}
-                className={"thumb " + (j === i ? "active" : "")}
-                draggable
+                className={
+                  "thumb " +
+                  (j === i ? "active " : "") +
+                  (a.locked ? "locked " : "") +
+                  (a.reviewed ? "done" : "")
+                }
+                draggable={!a.locked}
                 onDragStart={() => (drag.current = j)}
+                onDragEnd={() => (drag.current = undefined)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => {
+                  if (a.locked || !Number.isInteger(drag.current) || slides[drag.current]?.locked) return;
                   edit((o) =>
                     o.slides.splice(j, 0, ...o.slides.splice(drag.current, 1)),
                   );
@@ -523,17 +918,135 @@ export default function Workspace({ id, close, seed, design = false }) {
                   <Canvas p={p} v={a} mini />
                 </div>
                 <div className="num">
-                  {j + 1}　{a.review ? "Review · " : ""}
+                  {j + 1} · {estimateLabel(slideSeconds(a))}{" "}
+                  {a.locked ? "🔒 " : ""}
+                  {a.reviewed ? "✓ " : ""}
+                  {a.review ? "Review · " : ""}
                   {a.title}
                 </div>
               </button>
             ))}
+            </div>
           </aside>
           <div className="stage">
             <div className="row context">
               <small className="grow">
-                Slide {i + 1} / {slides.length}　·　{v.type}
+                Slide {i + 1} / {slides.length}　·　{v.type}　·　
+                {estimateLabel(slideSeconds(v))} talk
+                {v.kpis?.length ? ` · ${v.kpis.length} KPIs` : ""}
+                {v.locked ? " · Locked" : ""}
+                {v.reviewed ? " · Reviewed" : ""}
               </small>
+              <button
+                title="Move slide up"
+                disabled={i === 0 || v.locked}
+                onClick={() => {
+                  edit((o) =>
+                    o.slides.splice(i - 1, 0, ...o.slides.splice(i, 1)),
+                  );
+                  go(i - 1);
+                }}
+              >
+                ↑
+              </button>
+              <button
+                title="Move slide down"
+                disabled={i === slides.length - 1 || v.locked}
+                onClick={() => {
+                  edit((o) =>
+                    o.slides.splice(i + 1, 0, ...o.slides.splice(i, 1)),
+                  );
+                  go(i + 1);
+                }}
+              >
+                ↓
+              </button>
+              <button
+                className={v.reviewed ? "active" : ""}
+                title={
+                  v.reviewed
+                    ? "Marked as reviewed. Click to clear."
+                    : "Mark this slide as reviewed"
+                }
+                onClick={toggleReviewed}
+              >
+                {v.reviewed ? <CheckCircle2 /> : <Circle />}
+                {v.reviewed ? "Reviewed" : "Mark reviewed"}
+              </button>
+              <button
+                className={v.locked ? "active" : ""}
+                title={
+                  v.locked
+                    ? "Unlock this slide to edit it again"
+                    : "Lock this slide against edits and bulk tools"
+                }
+                onClick={toggleLock}
+              >
+                {v.locked ? <LockOpen /> : <Lock />}
+                {v.locked ? "Unlock" : "Lock"}
+              </button>
+              <button
+                title="Copy slide Markdown"
+                onClick={async () => {
+                  const md = [
+                    `## ${v.title}`,
+                    v.message,
+                    ...(v.bullets || []).map((b) => `- ${b}`),
+                  ]
+                    .filter(Boolean)
+                    .join("\n");
+                  if (!navigator.clipboard) return notify("Clipboard access is unavailable in this browser.");
+                  await navigator.clipboard.writeText(md);
+                  notify("Slide copied as Markdown.");
+                }}
+              >
+                Copy md
+              </button>
+              <button
+                title="Copy this slide to the clipboard as a PNG image"
+                disabled={pngBusy}
+                onClick={copyCurrentPng}
+              >
+                {pngBusy ? "Rendering…" : "Copy PNG"}
+              </button>
+              <button
+                title="Flip slide dark/light contrast"
+                disabled={v.locked}
+                onClick={() =>
+                  set({
+                    paper:
+                      v.paper === "#0d1426"
+                        ? "#f8fafc"
+                        : v.paper === "#f8fafc"
+                          ? undefined
+                          : "#0d1426",
+                    colors: undefined,
+                  })
+                }
+              >
+                Invert
+              </button>
+              <button onClick={() => setView((x) => (x === "grid" ? "stage" : "grid"))}>
+                {view === "grid" ? "Single slide" : "Grid view"}
+              </button>
+              {v.type === "chart" && v.chart && (
+                <button
+                  disabled={v.locked}
+                  onClick={() => {
+                    const order = v.chart.points.every(p=>p.value>0) && v.chart.points.length>1 ? ["bar", "flow", "line", "pie", "donut", "dot"] : ["bar","flow","line","dot"];
+                    const cur = v.plot || "bar";
+                    const next = order[(order.indexOf(cur) + 1) % order.length];
+                    set({ plot: next, plotOverride: true });
+                  }}
+                >
+                  Plot: {v.plot || "auto"}
+                </button>
+              )}
+              {v.type === "table" && v.matrix && (
+                <button disabled={v.locked} onClick={() => set({ heat: !v.heat })}>
+                  {v.heat ? "Standard table" : "Heat map"}
+                </button>
+              )}
               {v.editorial && (
                 <button onClick={() => playAgain((x) => x + 1)}>
                   <Play /> Replay motion
@@ -541,21 +1054,14 @@ export default function Workspace({ id, close, seed, design = false }) {
               )}
               <button
                 title="Duplicate"
-                onClick={() => {
-                  edit((o) =>
-                    o.slides.splice(i + 1, 0, {
-                      ...structuredClone(v),
-                      origin: crypto.randomUUID(),
-                    }),
-                  );
-                  go(i + 1);
-                }}
+                disabled={v.locked}
+                onClick={duplicateCurrent}
               >
                 <Copy />
               </button>
               <button
                 title="Delete"
-                disabled={slides.length === 1}
+                disabled={slides.length === 1 || v.locked}
                 onClick={() => {
                   edit((o) => o.slides.splice(i, 1));
                   go(Math.max(0, i - 1));
@@ -564,12 +1070,52 @@ export default function Workspace({ id, close, seed, design = false }) {
                 <Trash2 />
               </button>
             </div>
-            <div onDoubleClick={() => focus("Edit")}>
-              <Canvas key={i + "-" + replay} p={p} v={v} play={replay > 0} />
-            </div>
-            <Ask key={i} {...{ p, i, v, set }} />
+            {view === "grid" ? (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                  gap: 12,
+                  padding: "8px 0",
+                }}
+              >
+                {slides.map((s, idx) => (
+                  <button
+                    key={s.origin || idx}
+                    className={idx === i ? "active" : ""}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                      padding: 6,
+                      textAlign: "left",
+                      borderRadius: 10,
+                      border:
+                        idx === i
+                          ? "2px solid var(--accent, #0ea5e9)"
+                          : "1px solid rgba(128,128,128,0.28)",
+                      background: "transparent",
+                    }}
+                    onClick={() => choose(idx)}
+                  >
+                    <div className="mini" style={{ width: "100%" }}>
+                      <Canvas p={p} v={s} mini />
+                    </div>
+                    <small style={{ fontWeight: 600 }}>
+                      {idx + 1}. {s.title}
+                    </small>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div onDoubleClick={() => focus("Edit")}>
+                <Canvas key={i + "-" + replay} p={p} v={v} play={replay > 0} />
+              </div>
+            )}
+            <Ask key={i} {...{ p, i, v, set }} locked={!!v.locked} />
             <div className="row">
               <h3 className="grow">Speaker notes</h3>
+              <small>{estimateLabel(slideSeconds(v))}</small>
               <button
                 aria-label="Previous"
                 disabled={!i}
@@ -586,7 +1132,12 @@ export default function Workspace({ id, close, seed, design = false }) {
               </button>
             </div>
             <textarea
-              placeholder="Add a presenter cue…"
+              placeholder={
+                v.locked
+                  ? "Unlock this slide to edit speaker notes…"
+                  : "Add a presenter cue…"
+              }
+              disabled={!!v.locked}
               value={v.notes}
               onChange={(e) => set({ notes: e.target.value })}
             />
@@ -609,6 +1160,18 @@ export default function Workspace({ id, close, seed, design = false }) {
                 );
               })}
             </div>
+            {v.locked && (
+              <div className="locked-banner" role="status">
+                <Lock />
+                <span className="grow">
+                  This slide is locked. Unlock it to edit again.
+                </span>
+                <button type="button" onClick={toggleLock}>
+                  <LockOpen /> Unlock
+                </button>
+              </div>
+            )}
+            <fieldset className="inspector-fields" disabled={!!v.locked}>
             {section === "Design" ? (
               <>
                 {v.editorial ? (
@@ -645,13 +1208,48 @@ export default function Workspace({ id, close, seed, design = false }) {
               <Options {...{ v, set, p, edit, show }} />
             ) : section === "AI" ? (
               v.editorial ? (
-                <StudioInspector {...{ p, v, set, run, choose }} />
+                <StudioInspector key={v.origin || i} {...{ p, v, set, run, choose }} />
               ) : (
-                <Writing {...{ v, req, set, p, save }} />
+                <Writing key={v.origin || i} {...{ v, req, set, p, save }} />
               )
             ) : (
               <>
                 <h3>Slide content</h3>
+                {v.editorial && (
+                  <div className="tone-picker">
+                    <small>Background tone</small>
+                    <div className="tone-row">
+                      {TONES.map(([color, label]) => (
+                        <button
+                          type="button"
+                          key={label}
+                          className={
+                            (color ? v.paper === color : !v.paper)
+                              ? "active"
+                              : ""
+                          }
+                          style={color ? { background: color } : undefined}
+                          title={label}
+                          aria-label={"Background: " + label}
+                          onClick={() => set({ paper: color || undefined })}
+                        >
+                          {!color && <span>Auto</span>}
+                        </button>
+                      ))}
+                      <label
+                        className="tone-custom"
+                        title="Custom background colour"
+                      >
+                        <input
+                          type="color"
+                          aria-label="Custom background colour"
+                          value={v.paper || "#ffffff"}
+                          onChange={(e) => set({ paper: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
                 {v.editorial && <Evidence {...{ p, v, set }} />}
                 <Select
                   label="Layout"
@@ -702,13 +1300,244 @@ export default function Workspace({ id, close, seed, design = false }) {
                     {v.type === "chart" && (
                       <Select
                         label="Plot"
-                        options={["bar", "dot", "flow"]}
+                        options={["bar", "flow", "line", "pie", "donut", "dot"]}
                         value={placement(style, v).plot}
                         onChange={(plot) =>
                           set({ plot, plotOverride: true, side: undefined })
                         }
                       />
                     )}
+                    <details className="deck-tools" open>
+                      <summary>Deck intelligence &amp; bulk tools</summary>
+                      {(() => {
+                        const readyCount = slides.filter(
+                          (s) =>
+                            s.title?.trim() &&
+                            s.message?.trim() &&
+                            (s.notes?.trim() || s.bullets?.length),
+                        ).length;
+                        const pct = Math.round(
+                          (readyCount / Math.max(1, slides.length)) * 100,
+                        );
+                        return (
+                          <div className="readiness-meter">
+                            <div className="row">
+                              <small className="grow">Deck readiness</small>
+                              <small>{pct}%</small>
+                            </div>
+                            <progress value={pct} max={100} />
+                          </div>
+                        );
+                      })()}
+                      <small>
+                        {slides.length} slides ·{" "}
+                        {slides.filter((s) => s.type === "chart").length} charts ·{" "}
+                        {slides.filter((s) => s.type === "table").length} tables ·{" "}
+                        {p.settings.recordCount?.toLocaleString() || 0} records ·{" "}
+                        {(() => {
+                          const words = slides
+                            .flatMap((s) => [
+                              s.title,
+                              s.message,
+                              ...(s.bullets || []),
+                              s.notes,
+                            ])
+                            .filter(Boolean)
+                            .join(" ")
+                            .trim()
+                            .split(/\s+/).length;
+                          return `${words} words (~${Math.max(1, Math.round(words / 135))} min)`;
+                        })()}
+                      </small>
+                      <button
+                        onClick={() =>
+                          edit((o) => {
+                            const next = pickTemplate(
+                              {
+                                title: o.title,
+                                briefing: o.slides.some((s) => s.editorial),
+                              },
+                              o.settings?.direction || o.title || "",
+                            );
+                            o.settings.style = {
+                              ...next,
+                              adaptive: true,
+                            };
+                          })
+                        }
+                      >
+                        Shuffle matching template
+                      </button>
+                      <button
+                        onClick={() =>
+                          edit((o) => {
+                            const cycle = ["bar", "dot"];
+                            let k = 0;
+                            o.slides.forEach((s) => {
+                              if (!s.locked && s.type === "chart" && s.chart) {
+                                s.plot = /month|date|quarter|year|week/i.test(s.chart.category)
+                              ? "line" : s.chart.name === "Records" && s.chart.points.length<=6 && s.chart.points.every(p=>p.value>0)
+                                ? "donut" : cycle[k++ % cycle.length];
+                                s.plotOverride = true;
+                              }
+                            });
+                          })
+                        }
+                      >
+                        Diversify all chart types
+                      </button>
+                      <button
+                        onClick={() =>
+                          edit((o) =>
+                            o.slides.forEach((s) => {
+                              if (s.locked) return;
+                              const bullets = [...(s.bullets || [])];
+                              if (
+                                s.type === "chart" &&
+                                s.chart?.points?.length >= 2 &&
+                                bullets.length < 3
+                              ) {
+                                const pts = s.chart.points;
+                                const sorted = [...pts].sort(
+                                  (a, b) => Number(b.value) - Number(a.value),
+                                );
+                                const top = sorted[0],
+                                  low = sorted.at(-1);
+                                const total = pts.reduce(
+                                  (acc, x) => acc + (Number(x.value) || 0),
+                                  0,
+                                );
+                                const note = `Spread: ${top.label} (${top.display || top.value}) vs ${low.label} (${low.display || low.value}); ${pts.length} groups total ${total.toLocaleString(undefined, { maximumFractionDigits: 1 })}.`;
+                                if (!bullets.includes(note)) bullets.push(note);
+                                s.bullets = bullets;
+                              } else if (
+                                s.type === "table" &&
+                                s.matrix?.length > 2 &&
+                                bullets.length < 3
+                              ) {
+                                const note = `Covers ${s.matrix.length - 1} rows across ${s.matrix[0].length} columns.`;
+                                if (!bullets.includes(note)) bullets.push(note);
+                                s.bullets = bullets;
+                              }
+                            }),
+                          )
+                        }
+                      >
+                        Enrich slides with data stats
+                      </button>
+                      <button
+                        onClick={() =>
+                          edit((o) => {
+                            const kpis = o.slides
+                              .flatMap((s) => s.kpis || [])
+                              .slice(0, 3);
+                            const bullets = o.slides
+                              .filter((s) => s.type === "chart" || s.type === "table")
+                              .slice(0, 3)
+                              .map((s) => `${s.title}: ${s.message}`);
+                            const summarySlide = normaliseSlide({
+                              editorial: true,
+                              origin: "summary-" + crypto.randomUUID(),
+                              role: "body",
+                              type: "essay",
+                              section: "Executive Action Plan",
+                              title: "Key metrics & recommended next steps",
+                              message:
+                                "Consolidated priorities and headline indicators across the workbook.",
+                              kpis,
+                              bullets:
+                                bullets.length > 0
+                                  ? bullets
+                                  : [
+                                      "Prioritize top-performing segments identified in the breakdown.",
+                                      "Audit low-margin or outlier categories before next review.",
+                                    ],
+                              notes:
+                                "Auto-generated executive action summary from workbook highlights.",
+                              d: -1,
+                              x: 0,
+                              y: [],
+                              animation: {},
+                              refs: [],
+                              evidence: [],
+                            });
+                            const pos = Math.max(1, o.slides.length - 1);
+                            o.slides.splice(pos, 0, summarySlide);
+                          })
+                        }
+                      >
+                        Insert action summary slide
+                      </button>
+                      <button
+                        onClick={() =>
+                          edit((o) =>
+                            o.slides.forEach((s) => {
+                              if (!s.locked && !s.notes?.trim())
+                                s.notes = [s.title, s.message, ...(s.bullets || [])]
+                                  .filter(Boolean)
+                                  .join(" — ");
+                            }),
+                          )
+                        }
+                      >
+                        Auto-fill empty speaker notes
+                      </button>
+                      <button
+                        onClick={() => {
+                          edit((o) => {
+                            const body = o.slides.filter(
+                              (s) => s.type !== "opening" && s.type !== "closing",
+                            );
+                            const kpis = o.slides
+                              .flatMap((s) => s.kpis || [])
+                              .slice(0, 3);
+                            const bullets = body
+                              .slice(0, 3)
+                              .map((s) => `${s.title}: ${s.message}`);
+                            const anchor = body.at(-1) || o.slides[0];
+                            const closing = normaliseSlide({
+                              editorial: true,
+                              origin: "closing-" + crypto.randomUUID(),
+                              role: "closing",
+                              type: "closing",
+                              section: "Conclusion",
+                              title: "Conclusion & key takeaways",
+                              keepHeadline: true,
+                              message:
+                                "Takeaway: " +
+                                (anchor?.message ||
+                                  "Review the key findings and confirm next actions."),
+                              kpis,
+                              bullets:
+                                bullets.length > 0
+                                  ? bullets
+                                  : [
+                                      "Takeaway: Review key findings and confirm next actions.",
+                                    ],
+                              notes:
+                                "Closing conclusion with the overall takeaway and supporting evidence.",
+                              d: -1,
+                              x: 0,
+                              y: [],
+                              animation: {},
+                              refs: [],
+                              evidence: [],
+                              chart: null,
+                              asset: null,
+                              emphasis: "",
+                            });
+                            if (o.slides.at(-1)?.type === "closing") {
+                              o.slides[o.slides.length - 1] = closing;
+                            } else {
+                              o.slides.push(closing);
+                            }
+                          });
+                          go(slides.length - (slides.at(-1)?.type === "closing" ? 1 : 0));
+                        }}
+                      >
+                        Add / refresh conclusion slide
+                      </button>
+                    </details>
                     {v.type === "essay" && v.bullets.length > 0 && (
                       <button onClick={() => set({ alternate: !v.alternate })}>
                         Switch columns
@@ -768,6 +1597,8 @@ export default function Workspace({ id, close, seed, design = false }) {
                             o.settings.corpus.assets[asset] = data;
                             Object.assign(o.slides[i], {
                               asset,
+                              libraryCover: null,
+                              hideArtwork: false,
                               type: ["opening", "closing"].includes(v.type)
                                 ? v.type
                                 : "image",
@@ -819,8 +1650,10 @@ export default function Workspace({ id, close, seed, design = false }) {
                               o.settings.corpus.assets[asset] = data;
                               Object.assign(o.slides[i], {
                                 asset,
+                                libraryCover: null,
+                                hideArtwork: false,
                                 type:
-                                  v.type === "opening" ? "opening" : "image",
+                                  ["opening","closing"].includes(v.type) ? v.type : "image",
                               });
                             });
                           } catch (err) {
@@ -840,9 +1673,11 @@ export default function Workspace({ id, close, seed, design = false }) {
                                 onClick={() =>
                                   set({
                                     asset,
+                                    libraryCover: null,
+                                    hideArtwork: false,
                                     type:
-                                      v.type === "opening"
-                                        ? "opening"
+                                      ["opening","closing"].includes(v.type)
+                                        ? v.type
                                         : "image",
                                     refs: [
                                       ...new Set([
@@ -860,16 +1695,19 @@ export default function Workspace({ id, close, seed, design = false }) {
                             ),
                           )}
                         </div>
-                        <button
-                          onClick={() =>
-                            set({
-                              asset: null,
-                              type: v.type === "image" ? "essay" : v.type,
-                            })
-                          }
-                        >
-                          Remove image
-                        </button>
+                        {v.asset && (
+                          <button
+                            onClick={() =>
+                              set({
+                                asset: null,
+                                hideArtwork: true,
+                                type: v.type === "image" ? "essay" : v.type,
+                              })
+                            }
+                          >
+                            Remove image
+                          </button>
+                        )}
                       </>
                     )}
                   </>
@@ -978,12 +1816,147 @@ export default function Workspace({ id, close, seed, design = false }) {
                 )}
               </>
             )}
+            </fieldset>
           </aside>
         </div>
       )}
+      {paletteOpen &&
+        createPortal(
+          <div
+            className="overlay"
+            onMouseDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              setPaletteOpen(false);
+              setCmdQuery("");
+            }}
+          >
+            <article role="dialog" aria-modal="true">
+              <button
+                aria-label="Close"
+                className="exit"
+                onClick={() => {
+                  setPaletteOpen(false);
+                  setCmdQuery("");
+                }}
+              >
+                ×
+              </button>
+              <h2>Quick Actions (⌘K)</h2>
+              <input
+                autoFocus
+                placeholder="Filter slides or type an action…"
+                value={cmdQuery}
+                onChange={(e) => setCmdQuery(e.target.value)}
+              />
+              <div className="cmd-list">
+                {[
+                  ["Present deck", () => (v ? show("play") : notify("Build slides before presenting."))],
+                  [
+                    "Toggle grid view",
+                    () => setView((x) => (x === "grid" ? "stage" : "grid")),
+                  ],
+                  [
+                    "Shuffle matching template",
+                    () =>
+                      edit((o) => {
+                        const next = pickTemplate(
+                          { ...o.settings, outline: o.slides },
+                          o.settings?.direction || o.title || "",
+                        );
+                        o.settings.style = {
+                          ...next,
+                          adaptive: true,
+                        };
+                      }),
+                  ],
+                  [
+                    "Diversify all chart types",
+                    () =>
+                      edit((o) => {
+                        const cycle = ["bar", "dot"];
+                        let k = 0;
+                        o.slides.forEach((s) => {
+                          if (!s.locked && s.type === "chart" && s.chart) {
+                            s.plot = /month|date|quarter|year|week/i.test(s.chart.category)
+                              ? "line" : s.chart.name === "Records" && s.chart.points.length<=6 && s.chart.points.every(p=>p.value>0)
+                                ? "donut" : cycle[k++ % cycle.length];
+                            s.plotOverride = true;
+                          }
+                        });
+                      }),
+                  ],
+                  [
+                    "Auto-fill empty speaker notes",
+                    () =>
+                      edit((o) =>
+                        o.slides.forEach((s) => {
+                          if (!s.locked && !s.notes?.trim())
+                            s.notes = [
+                              s.title,
+                              s.message,
+                              ...(s.bullets || []),
+                            ]
+                              .filter(Boolean)
+                              .join(" — ");
+                        }),
+                      ),
+                  ],
+                  ["Find & replace across deck", () => setFindOpen(true)],
+                  ["Open the executive brief", () => setBriefOpen(true)],
+                  ["Run instant deck audit", () => setAuditOpen(true)],
+                  ...(v?.editorial ? [["Add or refresh agenda slide", addAgenda]] : []),
+                  ["Download current slide as PNG", downloadCurrentPng],
+                  ["Copy current slide PNG to clipboard", copyCurrentPng],
+                  ["Keyboard shortcuts", () => setShortcutsOpen(true)],
+                  ["Open Export dialog", () => (v ? show("export") : notify("Build slides before exporting."))],
+                  ["Open Share dialog", () => (v ? show("share") : notify("Build slides before sharing."))],
+                  ["Browse 42 templates", () => (v?.editorial ? show("templates") : notify("Templates are available after slides are built."))],
+                  ...slides.map((s, idx) => [
+                    `Go to Slide ${idx + 1}: ${s.title || "Untitled"}`,
+                    () => choose(idx),
+                  ]),
+                ]
+                  .filter(([itemLabel]) =>
+                    itemLabel
+                      .toLowerCase()
+                      .includes(cmdQuery.trim().toLowerCase()),
+                  )
+                  .map(([itemLabel, fn], idx) => (
+                    <button
+                      key={idx}
+                      className="soft"
+                      onClick={() => {
+                        fn();
+                        setPaletteOpen(false);
+                        setCmdQuery("");
+                      }}
+                    >
+                      {itemLabel}
+                    </button>
+                  ))}
+              </div>
+            </article>
+          </div>,
+          document.body,
+        )}
+      {findOpen && (
+        <FindReplace
+          p={p}
+          close={() => setFindOpen(false)}
+          replace={replaceAcrossDeck}
+          focusSlide={choose}
+        />
+      )}
+      {shortcutsOpen && (
+        <ShortcutsDialog close={() => setShortcutsOpen(false)} />
+      )}
+      {briefOpen && <BriefDialog p={p} close={() => setBriefOpen(false)} />}
+      {auditOpen && (
+        <AuditDialog p={p} close={() => setAuditOpen(false)} jump={choose} />
+      )}
       {dataOpen && d && (
-        <div className="overlay">
-          <article className="wide">
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && expand(false)}>
+          <article className="wide" role="dialog" aria-modal="true">
             <button className="exit" onClick={() => expand(false)}>
               Close
             </button>

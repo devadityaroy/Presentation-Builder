@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { leadership } from "./design";
 import themes from "./themes.json";
 import { X, ArrowUpRight, Check, Plus, ChevronRight } from "lucide-react";
@@ -6,18 +7,15 @@ export { themes };
 export function Mark() {
   return (
     <span className="mark">
-      <svg viewBox="0 0 40 40" aria-hidden="true">
-        <g fill="currentColor">
-          <path d="M1 31 14 6h7L8 31z" />
-          <path d="M12 31 25 6h7L19 31z" />
-          <path d="m23 31 8-15 8 15z" />
-        </g>
-      </svg>
+      <img src="/autodeck.svg" width="36" height="36" alt="" />
       AutoDeck
     </span>
   );
 }
-export const art = (k) => "/art/" + (/^[a-z]+$/.test(k) ? k : "peak") + ".jpg";
+import { art } from "./artwork.js";
+import { ratio } from "./design.js";
+import "./covers.css";
+export { art };
 export function tokens(t) {
   return {
     "--paper": t.paper,
@@ -27,39 +25,149 @@ export function tokens(t) {
     "--weight": t.font === "serif" ? 400 : 800,
   };
 }
-export function Cover({ t, title = t.title, sub = "", image, play = false }) {
+// The gallery, storyboard, presentation and PowerPoint all use this page.
+export function Cover({
+  t,
+  title = t.title || t.name,
+  sub = "",
+  image,
+  src,
+  play = false,
+  slide,
+  folio,
+  children,
+}) {
+  const gallery = !slide && !sub && !src;
   const words = title.length;
+  const points = slide?.bullets || [];
+  const kpis = slide?.kpis?.slice(0, 3) || [];
+  const density =
+    points.join(" ").length +
+    sub.length +
+    (kpis.length ? 75 : 0) +
+    (children ? 100 : 0);
+  const closing = slide?.type === "closing";
+  const inset = slide?.type === "image";
+  const dense = density > 160 || points.length >= 2;
+  const layout = t.layout || "split";
+  const photo = closing || (!inset && layout === "photo");
+  const panoramic = !closing && !inset && layout === "horizon";
+  const fit = slide?.fit || 1;
+  const paper = slide?.paper || t.paper;
+  const fg = photo
+    ? "#ffffff"
+    : ratio(t.text, paper) >= 4.5
+      ? t.text
+      : ratio("#ffffff", paper) > 4.5
+        ? "#ffffff"
+        : "#111111";
+  const typeSize =
+    words > 85
+      ? 3.7
+      : words > 55
+        ? 4.5
+        : words > 35
+          ? 5.5
+          : words > 22
+            ? 6.8
+            : photo
+              ? 12
+              : 9.3;
+  const size = Math.min(
+    typeSize,
+    dense ? 5.35 : inset ? 5.8 : closing || panoramic || points.length ? 7 : 12,
+  );
+  const titleSize = size * fit * (slide?.titleScale || 1) + "cqw";
+  const bodySize = (dense ? 1.78 : 2.1) * fit * (slide?.bodyScale || 1);
+  const name = t.name?.replace(/^Adaptive · /, "");
+  const photoSource = src || art(image || t.image);
+  const section = slide?.section || t.category;
+  const align = slide?.align || (photo && !closing ? "center" : "left");
+  const identity = gallery ? name : section || name;
   return (
     <div
-      className={"cover " + t.layout + (play ? " playing" : "")}
-      style={tokens(t)}
+      className={[
+        "cover",
+        closing ? "finale" : inset ? "feature" : layout,
+        "motif-" + layout,
+        t.font === "serif" && "serif-face",
+        slide?.editorial && "editorial",
+        !gallery && "designed",
+        dense && "dense-cover",
+        play && "playing ed-live",
+        closing && "end-cover",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      style={{
+        ...tokens(t),
+        "--fg": fg,
+        "--paper": paper,
+        "--ink": slide?.accent || t.accent,
+        "--fit": fit,
+        "--copy": bodySize + "cqw",
+        "--headline": titleSize,
+      }}
+      data-ink={fg}
+      data-paper={photo ? "#121623" : paper}
     >
-      <img className="scene" alt="" src={art(image || t.image)} />
+      <img className="scene" data-visual="photo" alt="" src={photoSource} />
       <div className="tint" />
       <div className="folio">
-        <span>✳　{t.name}</span>
+        <span>✳　{identity}</span>
         <span>✦</span>
       </div>
-      <div
-        className="headline"
-        style={{
-          fontSize:
-            (words > 74
-              ? 4.5
-              : words > 44
-                ? 5.8
-                : words > 23
-                  ? 7.4
-                  : t.layout === "photo"
-                    ? 12
-                    : 9.3) + "cqw",
-        }}
-      >
-        {title}
-        {sub && <div>{sub}</div>}
-      </div>
+      {gallery ? (
+        <div className="headline" style={{ fontSize: titleSize }}>
+          {title}
+        </div>
+      ) : (
+        <div className="ed-body">
+          <div
+            className="headline ed-lead"
+            style={{ textAlign: align }}
+            data-check
+          >
+            <h2 data-copy>{title}</h2>
+            <p data-copy>{sub}</p>
+            {!!points.length && (
+              <div className="cover-points">
+                {points.map((line, i) => (
+                  <div key={i} data-copy>
+                    {line}
+                  </div>
+                ))}
+              </div>
+            )}
+            {!!kpis.length && (
+              <div className="cover-kpis">
+                {kpis.map((k, i) => (
+                  <div key={i}>
+                    <small data-copy>{k.label}</small>
+                    <strong
+                      data-copy
+                      style={{
+                        fontSize:
+                          Math.min(
+                            3.35,
+                            24 / Math.max(1, String(k.value).length),
+                          ) *
+                            fit +
+                          "cqw",
+                      }}
+                    >
+                      {k.value}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
+            {children}
+          </div>
+        </div>
+      )}
       <div className="folio foot">
-        <span>{t.category}　 /　 Series</span>
+        <span>{gallery ? t.category + "　 /　 Series" : folio}</span>
         <ArrowUpRight />
       </div>
     </div>
@@ -73,7 +181,7 @@ export function Dialog({ children, close, wide = false }) {
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
   }, []);
-  return (
+  return createPortal(
     <div
       className="overlay"
       onMouseDown={(e) => e.target === e.currentTarget && close()}
@@ -84,7 +192,8 @@ export function Dialog({ children, close, wide = false }) {
         </button>
         {children}
       </article>
-    </div>
+    </div>,
+    document.body,
   );
 }
 export function Library({
@@ -95,7 +204,13 @@ export function Library({
   adaptive,
 }) {
   const [category, filter] = useState("All"),
-    [custom, set] = useState(() => JSON.parse(localStorage.brands || "[]")),
+    [custom, set] = useState(() => {
+      try {
+        return JSON.parse(localStorage.brands || "[]") || [];
+      } catch {
+        return [];
+      }
+    }),
     [draft, change] = useState(null);
   const items = [
     ...(adaptive ? [adaptive] : []),
@@ -111,7 +226,14 @@ export function Library({
         <button
           className="soft"
           onClick={() =>
-            change({ ...value, name: "My brand", category: "Custom" })
+            change({
+              ...(value || themes[0]),
+              name: "My brand",
+              category: "Custom",
+              palette: Array.isArray((value || themes[0]).palette)
+                ? (value || themes[0]).palette
+                : themes[0].palette,
+            })
           }
         >
           <Plus /> Brand theme

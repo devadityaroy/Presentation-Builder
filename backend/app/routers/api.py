@@ -49,17 +49,21 @@ P = Depends(owned)
 @r.post("/auth/{mode}")
 def auth(mode: str, a: dict, req: Request, s: Session = D):
     limit(req.client.host, 15, 60)
-    email = a.get("email", "").lower().strip()
-    password = a.get("password", "").encode()
+    check(mode in ("register", "login"), "Unknown action.")
+    email = str(a.get("email", "") or "").lower().strip()
+    raw_password = a.get("password", "")
+    check(isinstance(raw_password, str), "Enter a valid email and an 8–72 byte password.")
+    password = raw_password.encode()
     check(
         re.fullmatch(r"[^@ ]+@[^@ ]+\.[^@ ]+", email) and 8 <= len(password) <= 72,
         "Enter a valid email and an 8–72 byte password.",
     )
     u = s.query(User).filter_by(email=email).first()
     if mode == "register":
-        check(not u and a.get("name", "").strip(), "Enter a name and an unused email.")
+        name = str(a.get("name", "") or "").strip()
+        check(not u and name, "Enter a name and an unused email.")
         u = User(
-            name=a["name"],
+            name=name[:120],
             email=email,
             password_hash=bcrypt.hashpw(password, bcrypt.gensalt()).decode(),
         )
@@ -67,6 +71,7 @@ def auth(mode: str, a: dict, req: Request, s: Session = D):
         try:
             s.commit()
         except IntegrityError:
+            s.rollback()
             raise HTTPException(409, "Email already registered.")
     else:
         check(
@@ -161,11 +166,11 @@ def state(p, s):
                 id=f.id,
                 name=f.original_name,
                 kind=f.kind,
-                size=Path(f.stored_path).stat().st_size,
+                size=Path(f.stored_path).stat().st_size if Path(f.stored_path).exists() else 0,
             )
             for f in rows(s, File, p)
         ],
-        "theme": s.get(Template, p.template_id).theme_json if p.template_id else {},
+        "theme": (s.get(Template, p.template_id).theme_json if p.template_id and s.get(Template, p.template_id) else {}),
     }
 
 
@@ -251,9 +256,12 @@ def add(file: UploadFile, p=P, s: Session = D):
     dest = uploads / (secrets.token_hex(16) + Path(name).suffix.lower())
     if kind == "template":
         from ..services.deck import theme
-
+        try:
+            theme_json = theme(b)
+        except Exception:
+            raise HTTPException(400, "Could not read that PowerPoint template.")
         t = Template(
-            user_id=p.user_id, name=name, theme_json=theme(b), file_path=str(dest)
+            user_id=p.user_id, name=name, theme_json=theme_json, file_path=str(dest)
         )
         s.add(t)
         s.flush()
@@ -293,10 +301,15 @@ def remove(fid: int, p=P, s: Session = D):
     f = rows(s, File, p).filter_by(id=fid).first()
     check(f, "File not found", 404)
     for d in rows(s, Dataset, p):
-        if d.original["file"] == fid:
+        if d.original.get("file") == fid:
             s.delete(d)
-    if p.template_id and s.get(Template, p.template_id).file_path == f.stored_path:
-        p.template_id = None
+    if p.template_id:
+        t = s.get(Template, p.template_id)
+        if t and t.file_path == f.stored_path:
+            Path(t.file_path).unlink(missing_ok=True)
+            p.template_id = None
+            s.delete(t)
+    Path(f.stored_path).unlink(missing_ok=True)
     s.delete(f)
     update(p, {}, s)
     return state(p, s)
@@ -304,8 +317,10 @@ def remove(fid: int, p=P, s: Session = D):
 
 @r.post(path + "/health/{did}/{action}")
 def health(did: int, action: str, ids: list[int], p=P, s: Session = D):
+    check(action in ("scan", "fix", "undo"), "Unknown action.")
     d = rows(s, Dataset, p).filter_by(id=did).first()
     check(d, "Unknown sheet")
+    ids = [int(x) for x in (ids or []) if isinstance(x, (int, str)) and str(x).lstrip("-").isdigit()]
     if action == "undo":
         d.rows_json = d.original["rows"]
         d.columns_json = d.original["cols"]
@@ -314,16 +329,19 @@ def health(did: int, action: str, ids: list[int], p=P, s: Session = D):
         cols = d.columns_json[:]
         rr = set()
         cc = set()
-        for issue in d.cleaning_report_json:
-            if issue["id"] not in ids:
+        for issue in d.cleaning_report_json or []:
+            if not isinstance(issue, dict) or issue.get("id") not in ids:
                 continue
-            i, j = issue["row"], issue["column"]
-            if "value" in issue:
+            i = issue.get("row")
+            j = issue.get("column")
+            if not isinstance(i, int) or not isinstance(j, int):
+                continue
+            if "value" in issue and 0 <= i < len(data) and 0 <= j < len(data[i]):
                 data[i][j] = issue["value"]
             if issue.get("drop"):
-                if i < 0:
+                if i < 0 and 0 <= j < len(cols):
                     cc.add(j)
-                else:
+                elif 0 <= i < len(data):
                     rr.add(i)
         check(len(cc) < len(cols), "Keep one column.")
         d.rows_json = [
@@ -412,6 +430,85 @@ def save(a: dict, p=P, s: Session = D):
     return card(p, s)
 
 
+@r.post(path + "/import")
+def import_state(a: dict, p=P, s: Session = D):
+    """Restore a portable backup into this project without touching files."""
+    slides = a.get("slides")
+    check(
+        isinstance(slides, list) and len(slides) <= 2000,
+        "Backup contains invalid slides.",
+    )
+    settings = a.get("settings")
+    check(isinstance(settings, dict), "Backup has no settings.")
+    title = str(a.get("title") or p.title or "Restored deck").strip()[:140]
+    check(title, "A title is required.")
+    data = a.get("data") or []
+    check(isinstance(data, list) and len(data) <= 100, "Backup has too many sheets.")
+    sheets = []
+    for i, d in enumerate(data):
+        check(isinstance(d, dict), "Backup contains an invalid sheet.")
+        cols = d.get("cols")
+        values = d.get("rows")
+        check(
+            isinstance(cols, list)
+            and 0 < len(cols) <= 200
+            and all(isinstance(c, str) for c in cols)
+            and len(set(cols)) == len(cols),
+            "Backup contains invalid sheet columns.",
+        )
+        check(
+            isinstance(values, list)
+            and len(values) <= 250000
+            and all(isinstance(row, list) and len(row) == len(cols) for row in values),
+            "Backup contains invalid sheet rows.",
+        )
+        original = d.get("original") if isinstance(d.get("original"), dict) else {}
+        issues = d.get("issues") if isinstance(d.get("issues"), list) else []
+        sheets.append((str(d.get("name") or f"Sheet {i + 1}")[:100], cols, values, original, issues))
+    for v in slides:
+        check(isinstance(v, dict), "Backup contains an invalid slide.")
+    rows(s, Slide, p).delete()
+    rows(s, Dataset, p).delete()
+    s.flush()
+    for name, cols, values, original, issues in sheets:
+        s.add(
+            Dataset(
+                project_id=p.id,
+                sheet_name=name,
+                columns_json=cols,
+                rows_json=values,
+                original={**original, "file": None, "cols": cols, "rows": values},
+                cleaning_report_json=issues,
+            )
+        )
+    p.title = title
+    p.settings = settings
+    if isinstance(a.get("theme"), dict):
+        p.theme_json = a.get("theme")
+    p.template_id = None
+    p.status = (
+        "ready"
+        if slides
+        and ("corpus" not in settings or settings.get("quality", {}).get("passed"))
+        else "draft"
+    )
+    p.updated_at = now()
+    s.flush()
+    for i, v in enumerate(slides):
+        s.add(
+            Slide(
+                project_id=p.id,
+                position=i,
+                layout=str(v.get("type", "text"))[:40],
+                title=str(v.get("title", ""))[:500],
+                content_json=v,
+                animation_json=v.get("animation", {}) if isinstance(v.get("animation"), dict) else {},
+            )
+        )
+    s.commit()
+    return state(p, s)
+
+
 from fastapi.responses import Response
 from ..services.deck import build, convert
 import json
@@ -482,7 +579,9 @@ def restore(vid: int, p=P, s: Session = D):
             )
         )
     s.flush()
-    p.template_id = a["template_id"]
+    p.template_id = a.get("template_id") if isinstance(a.get("template_id"), int) else None
+    if p.template_id and not s.get(Template, p.template_id):
+        p.template_id = None
     write(p, s, a)
     s.commit()
     return state(p, s)
@@ -527,18 +626,23 @@ def refresh(did: int, a: dict, p=P, s: Session = D):
     check(i >= 0, "Unknown sheet.")
     d = before["data"][i]
     old = facts(d)
+    mapping = a.get("mapping")
+    cols = a.get("cols")
+    rows_in = a.get("rows")
+    check(isinstance(mapping, list) and isinstance(cols, list) and isinstance(rows_in, list), "Check mapping.")
     check(
-        len(a["mapping"]) == len(d["cols"])
-        and all(isinstance(j, int) and -1 <= j < len(a["cols"]) for j in a["mapping"]),
+        len(mapping) == len(d["cols"])
+        and all(isinstance(j, int) and -1 <= j < len(cols) for j in mapping),
         "Check mapping.",
     )
+    check(all(isinstance(r, list) and len(r) == len(cols) for r in rows_in), "Check mapping.")
     snapshot(p, s)
-    d["rows"] = [[r[j] if j >= 0 else "" for j in a["mapping"]] for r in a["rows"]]
+    d["rows"] = [[r[j] if j >= 0 else "" for j in mapping] for r in rows_in]
     new = facts(d)
     ai = any(v.get("ai") for v in before["slides"] if v["d"] == i)
     options = generate(d, i, dict(ai=ai), p.user_id)
     for v in before["slides"]:
-        if v["d"] != i or not v.get("auto") or v["message"] != v["auto"]:
+        if not isinstance(v, dict) or v.get("d") != i or not v.get("auto") or v.get("message") != v.get("auto"):
             continue
         item = next(
             (b for b in options if b["y"] == v["y"] and b["type"] == v["type"]), None

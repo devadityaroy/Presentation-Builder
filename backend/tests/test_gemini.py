@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import cloud
+from app.services import artwork, cloud
 from app.services.analysis import offline
 from app.services.ingest import ingest
 from app.services.inference import LocalError
@@ -62,7 +62,7 @@ def test_gemini_default_helium_omits_temperature_and_sets_minimal_thinking(monke
 
     monkeypatch.setattr(httpx.Client, "post", fake_post)
     result = cloud.request("gemini", "Polish these slides")
-    assert captured["url"].endswith("/v1beta/models/gemini-helium:generateContent")
+    assert captured["url"].endswith("/v1beta/models/gemini-4-helium:generateContent")
     assert captured["headers"] == {"x-goog-api-key": "mock-key"}
     cfg = captured["payload"]["generationConfig"]
     assert cfg["responseMimeType"] == "application/json"
@@ -183,7 +183,7 @@ def test_status_defaults_to_helium_without_exposing_key(monkeypatch):
     assert resp.status_code == 200
     body = resp.json()
     assert body["geminiConfigured"] is True
-    assert body["geminiModel"] == "gemini-helium"
+    assert body["geminiModel"] == "gemini-4-helium"
     assert "never-expose-this-key" not in resp.text
 
 
@@ -438,10 +438,15 @@ def test_gemini_polish_uses_small_bounded_batches_and_preserves_partial_edits(mo
 
     monkeypatch.setattr(cloud, "request", fake_request)
     cloud.polish(result, "gemini", "Concise")
-    # 18 slides -> 3 batches of 5 (15 slides max per run to respect 5 RPM / 20 RPD).
-    assert calls == [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10], [11, 12, 13, 14, 15]]
-    assert result["editedCount"] == 15
-    assert "free-tier rate limits" in result["providerIssue"]
+    # All 18 slides are edited in request-sized batches, not capped at 15 slides.
+    assert calls == [
+        [1, 2, 3, 4, 5],
+        [6, 7, 8, 9, 10],
+        [11, 12, 13, 14, 15],
+        [16, 17, 18],
+    ]
+    assert result["editedCount"] == 18
+    assert not result.get("providerIssue")
 
     # If batch 2 times out, batch 1 edits are still preserved.
     result2 = {
@@ -519,6 +524,7 @@ def test_gemini_polish_enriches_summary_bullets_and_rejects_ungrounded_bullets(m
                         "Volume: 1,125,806 units across 700 entries (200 to 4,492.5).",
                         "Bottom line: Profit totaled $16,893,702.25.",
                     ],
+                    "notes": "Volume spanned 200 to 4,492.5 units across 700 transactions.",
                 },
                 {
                     "slide": 2,
@@ -527,6 +533,7 @@ def test_gemini_polish_enriches_summary_bullets_and_rejects_ungrounded_bullets(m
                     "bullets": [
                         "Invented target: Grow by 999% next year.",
                     ],
+                    "notes": "Profit reached $16,893,702.25 across 700 transactions alongside $9,205,248.24 in discounts.",
                 },
             ]
         },
@@ -535,6 +542,8 @@ def test_gemini_polish_enriches_summary_bullets_and_rejects_ungrounded_bullets(m
     assert result["editedCount"] == 2
     assert len(result["outline"][0]["bullets"]) == 2
     assert "Bottom line: Profit totaled $16,893,702.25." in result["outline"][0]["bullets"]
+    assert "Volume spanned 200 to 4,492.5 units across 700 transactions." in result["outline"][0]["notes"]
+    assert "$9,205,248.24 in discounts" in result["outline"][1]["notes"]
     # Ungrounded bullet with invented 999% is rejected; existing bullets remain intact.
     assert result["outline"][1]["bullets"] == []
 
@@ -586,3 +595,82 @@ def test_user_property_workbooks_end_to_end_with_mocked_gemini(monkeypatch, path
     assert result["provider"] == "gemini"
     assert result["editedCount"] >= 1
     assert "market overview for listings" in result["outline"][0]["title"].lower()
+
+
+def test_gemini_retries_transient_errors_and_falls_back_to_configured_model(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "mock-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-4-helium")
+    monkeypatch.setenv("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite")
+    urls = []
+
+    def fake_post(self, url, headers=None, json=None):
+        urls.append(url.rsplit("/", 1)[-1])
+        if len(urls) < 3:
+            return _gemini_response([], status_code=503)
+        return _gemini_response(
+            [
+                {
+                    "text": '{"slides":[{"slide":1,"title":"Fallback headline","message":"Verified copy with 50 records."}]}'
+                }
+            ]
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    result = cloud.request("gemini", "Polish")
+    assert result.slides[0].title == "Fallback headline"
+    assert urls == [
+        "gemini-4-helium:generateContent",
+        "gemini-4-helium:generateContent",
+        "gemini-3.5-flash-lite:generateContent",
+    ]
+
+
+def test_gemini_image_quota_uses_gemini_designed_vector_fallback(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "mock-key")
+    monkeypatch.setattr(
+        artwork.httpx.Client,
+        "post",
+        lambda self, url, headers=None, json=None: artwork.httpx.Response(
+            429,
+            request=artwork.httpx.Request("POST", url),
+            json={"error": {"message": "quota"}},
+        ),
+    )
+    scene = {
+        "palette": ["#0b2a33", "#20c9b5", "#f4b860", "#f2efe8"],
+        "background": {"top": "#0b2a33", "bottom": "#f2efe8"},
+        "glow": {"x": 500, "y": 320, "r": 520, "color": "#f4b860", "strength": 55},
+        "shapes": [
+            {"kind": "circle", "cx": 500, "cy": 420, "r": 240, "fill": "#20c9b5", "opacity": 90},
+            {"kind": "rect", "x": 120, "y": 610, "w": 760, "h": 200, "fill": "#f4b860", "opacity": 65, "rx": 24},
+        ],
+    }
+    monkeypatch.setattr(cloud, "request", lambda *a, **kw: scene)
+    picture = artwork.generate("gemini", "a calm library", vector_fallback=True)
+    assert isinstance(picture, artwork.Artwork)
+    assert picture.mode == "designed"
+    assert "429" in picture.fallback
+    assert str(picture).startswith("data:image/jpeg;base64,")
+
+
+def test_gemini_designed_fallback_reports_notice_without_fatal_image_issue(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "mock-key")
+    calls = []
+
+    def designed(provider, subject):
+        calls.append(subject)
+        return artwork.Artwork("data:image/jpeg;base64,stub" + str(len(calls)), "designed", "HTTP 429")
+
+    monkeypatch.setattr(artwork, "generate", designed)
+    monkeypatch.setattr(artwork, "image_data", lambda b: b)
+    from app.services.analysis import offline
+    from app.services.ingest import ingest
+
+    corpus = ingest("", [("Sales.csv", b"Region,Sales,Units\nNorth,20,2\nSouth,30,1\nWest,10,9")])
+    result = balance(bound(list(offline(corpus, direction="", meeting=True))[-1]["result"], None, ""))
+    # Provide bundled files without reading real JPEGs during this fallback check.
+    artwork.illustrate(result, "gemini")
+    assert len(calls) >= 2
+    assert "imageIssue" not in result
+    assert "Gemini-designed vector illustration" in result["artworkNotice"]
+    assert "artwork" in result

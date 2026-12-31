@@ -146,12 +146,33 @@ def test_provider_image_decode_and_blank_rejection(monkeypatch, provider):
     monkeypatch.setattr(artwork.httpx.Client, "post", response)
     im = Image.new("RGB", (256, 256))
     im.save(buf, "PNG")
-    with pytest.raises(LocalError, match="blank"):
-        artwork.generate(provider, "test")
+    # A blank native image falls back to a provider-designed vector illustration.
+    from app.services import cloud
+    monkeypatch.setattr(
+        cloud,
+        "request",
+        lambda prov, prompt, schema=None: {
+            "palette": ["#0b2a33", "#20c9b5", "#f4b860", "#f2efe8"],
+            "background": {"top": "#0b2a33", "bottom": "#f2efe8"},
+            "glow": {"x": 500, "y": 320, "r": 520, "color": "#f4b860", "strength": 55},
+            "shapes": [
+                {"kind": "circle", "cx": 500, "cy": 420, "r": 240, "fill": "#20c9b5", "opacity": 90},
+                {"kind": "rect", "x": 120, "y": 610, "w": 760, "h": 200, "fill": "#f4b860", "opacity": 65, "rx": 24},
+            ],
+        },
+    )
+    pic = artwork.generate(provider, "test", vector_fallback=True)
+    assert isinstance(pic, artwork.Artwork)
+    assert pic.mode == "designed"
+    assert str(pic).startswith("data:image/jpeg;base64,")
+
+    # A non-blank native image is returned directly.
     im.paste("green", (0, 0, 100, 100))
     buf.seek(0)
     im.save(buf, "PNG")
-    assert artwork.generate(provider, "test").startswith("data:image/jpeg;base64,")
+    pic2 = artwork.generate(provider, "test")
+    assert str(pic2).startswith("data:image/jpeg;base64,")
+    assert getattr(pic2, "mode", None) == "native"
 
 
 def test_editor_endpoint_requires_local_header():

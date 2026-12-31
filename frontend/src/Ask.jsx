@@ -4,7 +4,7 @@ import { requestChanges, scopedCopy } from "./requests";
 import { studio } from "./studioApi";
 import { Dialog } from "./Library";
 import { Canvas } from "./Canvas";
-export function Ask({ v, p, i, set }) {
+export function Ask({ v, p, i, set, locked = false }) {
   const [text, change] = useState(""),
     [ai, toggle] = useState(false),
     [error, warn] = useState(""),
@@ -21,6 +21,7 @@ export function Ask({ v, p, i, set }) {
     : ["Shorten the message", "Clear notes"];
   async function ask(e) {
     e.preventDefault();
+    if (locked) return warn("Unlock this slide before asking for changes.");
     if (!text.trim() || pending) return;
     warn("");
     busy(true);
@@ -64,6 +65,7 @@ export function Ask({ v, p, i, set }) {
         <textarea
           aria-label="Ask for a slide change"
           rows="1"
+          disabled={locked}
           placeholder={
             ai
               ? "Describe the rewrite you want…"
@@ -87,7 +89,7 @@ export function Ask({ v, p, i, set }) {
             type="submit"
             aria-label="Preview change"
             className="primary"
-            disabled={!text.trim()}
+            disabled={locked || !text.trim()}
           >
             <ArrowUp />
           </button>
@@ -98,7 +100,9 @@ export function Ask({ v, p, i, set }) {
           <summary>Examples</summary>
           {samples.map((t) => (
             <button
+              type="button"
               key={t}
+              disabled={locked}
               onClick={() => {
                 toggle(false);
                 change(t);
@@ -117,6 +121,7 @@ export function Ask({ v, p, i, set }) {
           <select
             aria-label="Edit method"
             value={ai || "offline"}
+            disabled={locked}
             onChange={(e) => {
               toggle(e.target.value === "offline" ? false : e.target.value);
               warn("");

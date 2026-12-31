@@ -33,7 +33,9 @@ with sync_playwright() as runtime:
     page.get_by_title("Use automatic design").click()
     page.locator("input[type=file]").set_input_files(args.file)
     if args.slides:
+        click("Presentation settings")
         page.get_by_label("Slide count", exact=True).fill(str(args.slides))
+        click("Done")
     click("Plan presentation")
     page.wait_for_selector(".story")
     if args.records is not None:
@@ -41,6 +43,10 @@ with sync_playwright() as runtime:
             f"{args.records:,} records analyzed"
             in page.locator(".analysis-badge").inner_text()
         )
+    if page.evaluate("document.documentElement.scrollHeight > innerHeight"):
+        page.mouse.move(70, 350)
+        page.mouse.wheel(0, 800)
+        page.wait_for_function("scrollY > 0")
     page.locator(".story .primary").click()
     page.wait_for_selector(".stage .editorial")
     assert page.locator(".qa-pass").count(), page.locator("body").inner_text()[:500]
@@ -63,21 +69,23 @@ with sync_playwright() as runtime:
                 )
             assert before == page.locator(".rail .thumb .num").all_inner_texts()
     assert count >= 2
-    title = page.locator(".stage .ed-lead h2").inner_text()
+    title = page.locator(".stage .ed-lead h2").text_content()
     click("Templates")
-    assert page.locator(".design-card").count() == 43
+    assert page.locator(".design-card").count() == 44
     click("Preview Column")
-    assert page.locator(".design-proof h2").inner_text() == title
+    assert page.locator(".design-proof h2").text_content() == title
     click("Next preview")
     click("Previous preview")
     click("Apply to deck")
-    page.wait_for_selector(".stage .form-split")
+    page.wait_for_selector(".stage .cover.split, .stage .form-split")
+    if page.locator(".stage .cover.split").count():
+        page.wait_for_selector('.stage .scene[src="/art/desert.jpg"]')
     page.get_by_label("Ask for a slide change").fill("Set title to A temporary edit")
     click("Preview change")
     click("Apply change")
-    assert page.locator(".stage .ed-lead h2").inner_text() == "A temporary edit"
+    assert page.locator(".stage .ed-lead h2").text_content() == "A temporary edit"
     click("Undo")
-    assert page.locator(".stage .ed-lead h2").inner_text() == title
+    assert page.locator(".stage .ed-lead h2").text_content() == title
     click("Edit")
     click("Source index")
     page.get_by_placeholder("Search by file, location or text").fill(args.file.name)
@@ -97,6 +105,8 @@ with sync_playwright() as runtime:
                 assert package.testzip() is None
                 manifest = ET.fromstring(package.read("ppt/presentation.xml"))
                 assert len(manifest.findall(".//{*}sldId")) == count
+                first_slide = ET.fromstring(package.read("ppt/slides/slide1.xml"))
+                assert first_slide.find(".//{*}pic") is not None
                 for n in range(1, count + 1):
                     slide = ET.fromstring(package.read(f"ppt/slides/slide{n}.xml"))
                     if name == "Editable PowerPoint":
@@ -132,7 +142,7 @@ with sync_playwright() as runtime:
     assert "Content changed" in page.locator(".inspector").inner_text()
     click("Back to decks")
     page.wait_for_selector(".deck-poster .editorial")
-    assert page.locator(".deck-poster h2").first.inner_text() == "Unverified 99123456"
+    assert page.locator(".deck-poster h2").first.text_content() == "Unverified 99123456"
     assert not errors, errors
     allowed = (
         ("/create", "/replan", "/resize") if args.slides else ("/create", "/replan")

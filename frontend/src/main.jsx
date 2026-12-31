@@ -1,5 +1,5 @@
 import { DeckPoster } from "./Previews";
-import { firstDirection, leadership, artworkMode } from "./design";
+import { firstDirection, leadership, pickTemplate, artworkMode } from "./design";
 import { Creation, Progress } from "./Creation";
 import { studio } from "./studioApi";
 import React, { useState, useEffect, useRef } from "react";
@@ -28,17 +28,29 @@ import {
   LibraryBig,
   Check,
   Database,
+  Star,
+  Download,
 } from "lucide-react";
 import "@fontsource-variable/manrope";
 import "@fontsource/instrument-serif/latin-400.css";
 import "@fontsource/instrument-serif/latin-400-italic.css";
 import "./style.css";
 import "./studio.css";
+import "@fontsource-variable/inter";
+import "./creation.css";
 import { themes, Mark, Dialog, Cover, Library } from "./Library";
 import { guest, local } from "./local";
 import Workspace from "./Workspace";
 import { Player } from "./Motion";
 import { decode } from "./share.js";
+import {
+  backupBundle,
+  deckBackupName,
+  parseBackup,
+  readLibraryPrefs,
+  sortDecks,
+  writeLibraryPrefs,
+} from "./features";
 export const hosted = import.meta.env.VITE_STATIC === "1";
 export const base = (import.meta.env.VITE_API_URL || "") + "/api";
 export const headers = () => ({
@@ -55,7 +67,14 @@ export async function api(path, body, method = body ? "POST" : "GET") {
     headers: { ...headers(), "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (res.status === 401 && sessionStorage.token) logout();
+  if (res.status === 401 && sessionStorage.token) {
+    sessionStorage.clear();
+    if (path.startsWith("/projects")) {
+      notify("Session expired — opened in browser guest storage.");
+      return local(path, body, method);
+    }
+    location.reload();
+  }
   if (!res.ok) throw Error((await res.json()).detail || "Please retry");
   return res.json();
 }
@@ -143,7 +162,7 @@ export function Mode() {
     </button>
   );
 }
-document.body.classList.toggle("dark", localStorage.display === "dark");
+document.body.classList.toggle("dark", localStorage.display !== "light");
 function App() {
   const [page, nav] = useState("Create"),
     [dialog, show] = useState(""),
@@ -163,10 +182,90 @@ function App() {
     [direction, setDirection] = useState(""),
     [step, progress] = useState(null),
     controller = useRef();
+  const initialPrefs = useRef(null);
+  if (!initialPrefs.current)
+    initialPrefs.current = readLibraryPrefs(
+      typeof localStorage === "undefined" ? null : localStorage,
+    );
+  const [favorites, setFavorites] = useState(
+      () => initialPrefs.current.favorites,
+    ),
+    [sortBy, setSortBy] = useState(() => initialPrefs.current.sort),
+    [backupBusy, setBackupBusy] = useState("");
+  const backupInput = useRef();
+  useEffect(() => {
+    writeLibraryPrefs(localStorage, { favorites, sort: sortBy });
+  }, [favorites, sortBy]);
   const report = engine === "classic";
   const box = useRef(),
     input = useRef();
   const refresh = () => api("/projects").then(setList);
+  const toggleFavorite = (id) => {
+    const key = String(id);
+    setFavorites((old) =>
+      old.includes(key) ? old.filter((x) => x !== key) : [...old, key],
+    );
+  };
+  function saveBackup(projects, title, all = false) {
+    const blob = new Blob(
+      [JSON.stringify(backupBundle(projects), null, 2)],
+      { type: "application/json" },
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = deckBackupName(title, all);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function backupDeck(a) {
+    try {
+      const deck = await api("/projects/" + a.id);
+      saveBackup([deck], deck.title || a.title);
+      notify("Deck backup downloaded.");
+    } catch (e) {
+      notify(e.message || "Could not create that backup.");
+    }
+  }
+  async function backupAll() {
+    if (!list.length) return notify("Create a deck before backing up.");
+    if (backupBusy) return;
+    setBackupBusy("Packing backup…");
+    try {
+      const decks = await Promise.all(
+        list.map((a) => api("/projects/" + a.id)),
+      );
+      saveBackup(decks, "all", true);
+      notify(`Backed up ${decks.length} ${decks.length === 1 ? "deck" : "decks"}.`);
+    } catch (e) {
+      notify(e.message || "Could not back up your decks.");
+    } finally {
+      setBackupBusy("");
+    }
+  }
+  async function restoreBackup(file) {
+    if (!file || backupBusy) return;
+    setBackupBusy("Restoring backup…");
+    try {
+      const decks = parseBackup(await file.text());
+      let restored = 0;
+      for (const deck of decks) {
+        const created = await api("/projects", {
+          title: deck.title || "Restored deck",
+        });
+        await api("/projects/" + created.id + "/import", deck);
+        restored++;
+      }
+      await refresh();
+      notify(
+        `Restored ${restored} ${restored === 1 ? "deck" : "decks"} from backup.`,
+      );
+    } catch (e) {
+      notify(e.message || "Could not restore that backup.");
+    } finally {
+      setBackupBusy("");
+    }
+  }
   useEffect(() => {
     const renderLink = () => {
       if (location.hash.startsWith("#view=")) {
@@ -247,25 +346,9 @@ function App() {
         });
         const next = await api("/projects/" + draft.id);
         const adaptive =
-          engine === "gemini"
-            ? leadership
-            : result.briefing || result.register
-              ? {
-                  name: "Leadership",
-                  category: "Adaptive",
-                  adaptive: true,
-                  edition: 0,
-                  title: result.outline[0].title,
-                  layout: "split",
-                  font: "sans",
-                  paper: "#ffffff",
-                  text: "#070b30",
-                  accent: "#007979",
-                  palette: ["#007979", "#047e97", "#db6828"],
-                  reason:
-                    "A consistent navy and teal presentation with summaries, photographs and editable evidence.",
-                }
-              : firstDirection(result.outline);
+          result.briefing || result.register || engine === "gemini"
+            ? pickTemplate(result, direction + "\n" + text)
+            : firstDirection(result.outline);
         next.settings = {
           ...result,
           style: style || adaptive,
@@ -274,6 +357,7 @@ function App() {
           transition: "guided",
         };
         await api("/projects/" + draft.id + "/save", next);
+        window.scrollTo(0, 0);
         open({ id: draft.id });
         return;
       }
@@ -349,9 +433,7 @@ function App() {
               {guest() ? "Sign in" : "Sign out"}
             </button>
           )}
-          <button className="black" onClick={() => start(true)}>
-            <Plus /> Blank deck
-          </button>
+
         </div>
       </header>
       {page === "Create" && (
@@ -407,6 +489,56 @@ function App() {
               ? "Stored in this browser on this device."
               : "Saved to your account."}
           </p>
+          {(
+            <div className="deck-toolbar row">
+              <label className="deck-sort">
+                Sort
+                <select
+                  aria-label="Sort decks"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                >
+                  <option value="recent">Recently updated</option>
+                  <option value="name">Name (A–Z)</option>
+                  <option value="slides">Most slides</option>
+                </select>
+              </label>
+              {favorites.length > 0 && (
+                <small>
+                  <Star /> {favorites.length} pinned
+                </small>
+              )}
+              <span className="grow" />
+              <button
+                type="button"
+                className="soft"
+                disabled={!!backupBusy || !list.length}
+                onClick={backupAll}
+              >
+                <Download /> Back up all
+              </button>
+              <button
+                type="button"
+                className="soft"
+                disabled={!!backupBusy}
+                onClick={() => backupInput.current?.click()}
+              >
+                <Upload /> Restore backup
+              </button>
+              <input
+                ref={backupInput}
+                hidden
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  restoreBackup(file);
+                }}
+              />
+              {backupBusy && <small role="status">{backupBusy}</small>}
+            </div>
+          )}
           {!list.length && (
             <section className="empty">
               <FolderOpen />
@@ -416,37 +548,73 @@ function App() {
               </button>
             </section>
           )}
+          {list.length > 0 &&
+            !list.filter((a) =>
+              a.title.toLowerCase().includes(search.toLowerCase()),
+            ).length && (
+              <section className="empty">
+                <FolderOpen />
+                <h2>No decks match “{search}”</h2>
+                <p>Try a different name or clear the search.</p>
+                <button className="soft" onClick={() => find("")}>Clear search</button>
+              </section>
+            )}
           <div className="cards">
-            {list
-              .filter((a) =>
+            {sortDecks(
+              list.filter((a) =>
                 a.title.toLowerCase().includes(search.toLowerCase()),
-              )
-              .map((a, j) => (
-                <article key={a.id}>
+              ),
+              sortBy,
+              favorites,
+            ).map((a) => {
+              const pinned = favorites.includes(String(a.id));
+              return (
+                <article key={a.id} className={pinned ? "pinned" : ""}>
                   <button className="open" onClick={() => open({ id: a.id })}>
                     <DeckPoster item={a} />
                     <b>{a.title}</b>
                   </button>
-                  <div className="row">
-                    <small className="grow">
+                  <div className="card-foot">
+                    <small>
                       {a.count} slides ·{" "}
                       {new Date(a.updated).toLocaleDateString()}
                     </small>
-                    {[PenLine, Copy, Trash2].map((Icon, i) => (
+                    <div className="card-actions">
                       <button
-                        key={i}
-                        title={["Rename", "Duplicate", "Delete"][i]}
-                        onClick={() => {
-                          show(["Rename", "Duplicate", "Delete"][i]);
-                          select(a);
-                        }}
+                        type="button"
+                        className={"fav" + (pinned ? " active" : "")}
+                        title={pinned ? "Unpin deck" : "Pin deck to top"}
+                        aria-label={pinned ? "Unpin deck" : "Pin deck to top"}
+                        aria-pressed={pinned}
+                        onClick={() => toggleFavorite(a.id)}
                       >
-                        <Icon />
+                        <Star />
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        title="Download deck backup"
+                        aria-label={"Back up " + a.title}
+                        onClick={() => backupDeck(a)}
+                      >
+                        <Download />
+                      </button>
+                      {[PenLine, Copy, Trash2].map((Icon, i) => (
+                        <button
+                          key={i}
+                          title={["Rename", "Duplicate", "Delete"][i]}
+                          onClick={() => {
+                            show(["Rename", "Duplicate", "Delete"][i]);
+                            select(a);
+                          }}
+                        >
+                          <Icon />
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </article>
-              ))}
+              );
+            })}
           </div>
         </main>
       )}

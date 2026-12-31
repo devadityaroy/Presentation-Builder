@@ -141,7 +141,7 @@ function apply(v, raw) {
     return;
   }
   m = q.match(
-    /^(?:(?:use|switch to|change (?:this|it|the chart|the graph|the plot) to|make (?:this|it)|show (?:this|it) as|turn (?:this|it) into) )?(?:a |an )?(horizontal bar|vertical bar|bar|dot|column|flow|comparison|timeline|process|essay|statement|relationships)(?: chart| graph| plot| layout| slide| diagram)?$/,
+    /^(?:(?:use|switch to|change (?:this|it|the chart|the graph|the plot) to|make (?:this|it)|show (?:this|it) as|turn (?:this|it) into) )?(?:a |an )?(horizontal bar|vertical bar|bar|dot|column|flow|line|pie|donut|doughnut|comparison|timeline|process|essay|statement|relationships)(?: chart| graph| plot| layout| slide| diagram)?$/,
   );
   if (m) {
     const plot = {
@@ -150,6 +150,10 @@ function apply(v, raw) {
       "vertical bar": "flow",
       column: "flow",
       flow: "flow",
+      line: "line",
+      pie: "pie",
+      donut: "donut",
+      doughnut: "donut",
       dot: "dot",
     }[m[1]];
     if (plot) {

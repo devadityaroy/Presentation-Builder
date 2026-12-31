@@ -29,6 +29,7 @@ export function DeckPoster({ item }) {
               data: v.editorial ? [] : p.data,
               settings: {
                 style: p.settings.style,
+                imagesOff: p.settings.imagesOff,
                 knowledge: {
                   overview: {
                     subject: p.settings.knowledge?.overview?.subject,

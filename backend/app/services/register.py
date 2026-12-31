@@ -409,4 +409,17 @@ def register(table, lookups, add, focus, warnings):
                     + "."
                 )
         add(title, msg, notes, refs(rows), "finding", "closing")
+    else:
+        add(
+            "Conclusion & key takeaways",
+            f"Summary across {total:,} tracked entries and {len(table['header']):,} fields in {table['location']}.",
+            f"Covers {total:,} rows in {table['location']}.",
+            refs(rows),
+            "finding",
+            "closing",
+            bullets=[
+                f"Primary status: {first} ({n:,} of {total:,} entries, {n / total:.1%}).",
+                "Key action: Confirm pending items and owner assignments before final sign-off.",
+            ],
+        )
     return True

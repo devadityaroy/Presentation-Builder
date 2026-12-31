@@ -8,7 +8,7 @@ import {
   RotateCw,
 } from "lucide-react";
 import { Dialog } from "./Library";
-import { choices } from "./Editorial";
+import { choices, Editorial } from "./Editorial";
 import { sources } from "./studioApi";
 import "./storyboard.css";
 import { Arrange, FieldIndex } from "./Arrange";
@@ -210,12 +210,13 @@ export function Storyboard({ p, edit, run }) {
         </div>
       )}
       {p.settings.imageIssue && <p role="alert">{p.settings.imageIssue}</p>}
-      {p.settings.artwork && <p>{p.settings.artwork}</p>}
+      {p.settings.artworkNotice && <p>{p.settings.artworkNotice}</p>}
+
       {p.settings.lengthNotice && (
         <p role="status">{p.settings.lengthNotice}</p>
       )}
       {p.settings.coverage?.length > 0 && (
-        <details className="coverage" open>
+        <details className="coverage">
           <summary>Workbook coverage</summary>
           {p.settings.coverage.map((c, i) => (
             <p key={i}>
@@ -248,7 +249,10 @@ export function Storyboard({ p, edit, run }) {
           {outline.map((v, i) => {
             const patch = (x) => update((a) => Object.assign(a[i], x));
             return (
-              <article key={i}>
+              <article key={v.origin ?? i}>
+                <div className="draft-preview" aria-hidden="true">
+                  <Editorial p={p} v={v} />
+                </div>
                 <div className="row">
                   <small>{String(i + 1).padStart(2, "0")}</small>
                   <select
@@ -338,10 +342,11 @@ export function Storyboard({ p, edit, run }) {
         </div>
         <aside>
           <button className="primary" onClick={() => run("build")}>
-            Build &amp; inspect {outline.length} slides <ArrowRight />
+            Build &amp; inspect {outline.length} {outline.length === 1 ? "slide" : "slides"} <ArrowRight />
           </button>
           <Arrange p={p} run={run} />
           <FieldIndex fields={p.settings.fieldIndex} />
+          {p.settings.artwork && <small>{p.settings.artwork}</small>}
           <h3>Narrative</h3>
           <small>Audience</small>
           <p>{o.audience}</p>
@@ -468,7 +473,9 @@ export function StudioInspector({ p, v, set, run, choose }) {
         </>
       )}
       <button onClick={() => run("check")}>Recheck deck</button>
-      <button onClick={() => run("repair")}>Repair &amp; recheck</button>
+      {p.settings?.engine !== "analysis" && (
+        <button onClick={() => run("repair")}>Repair &amp; recheck</button>
+      )}
       <Evidence {...{ p, v, set }} />
     </>
   );

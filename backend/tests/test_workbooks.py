@@ -152,3 +152,30 @@ def test_provided_property_workbooks_clean_records_and_reserve(path):
     assert res["reserve"], "Expected categorical distribution slides in reserve"
     assert not any("1 distinct values" in s["message"] for s in res["outline"])
     assert any("Synthetic sample data" in u["text"] for u in corpus["units"] if u["kind"] == "metadata")
+
+
+def test_sparse_title_rows_above_wide_table_stay_metadata():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Budget"
+    ws.append(["Annual Budget Data"])
+    ws.append(["Prepared By: Analyst"])
+    ws.append(["Confidential"])
+    ws.append(["Category", "Subcategory", "Jan, 2016", "Feb, 2016"])
+    ws.append(["Accessories", "Racks", 100, 200])
+    ws.append(["Clothing", "Shirts", 300, 400])
+    corpus = ingest("", [("budget.xlsx", _save(wb))])
+    assert len(corpus["tables"]) == 1
+    table = corpus["tables"][0]
+    assert table["headerRow"] == 4
+    assert table["header"] == ["Category", "Subcategory", "Jan, 2016", "Feb, 2016"]
+    assert len(table["rows"]) == 2
+    metadata = "\n".join(
+        u["text"] for u in corpus["units"] if u["kind"] == "metadata"
+    )
+    assert "Annual Budget Data" in metadata
+    assert "Prepared By: Analyst" in metadata
+    assert "Confidential" in metadata
+    result = balance(bound(list(offline(corpus))[-1]["result"], None, ""))
+    assert result["recordCount"] == 2
+    assert any("Accessories" in s["message"] for s in result["outline"])

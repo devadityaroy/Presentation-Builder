@@ -44,6 +44,23 @@ export async function local(path, body, method) {
         history: [],
       };
   if (!p) throw Error("This deck is unavailable in this browser.");
+  if (op === "import") {
+    const restored = {
+      id,
+      title: body.title || "Restored deck",
+      settings: body.settings || {},
+      slides: Array.isArray(body.slides) ? body.slides : [],
+      data: Array.isArray(body.data) ? body.data : [],
+      theme: body.theme || {},
+      files: [],
+      status: body.slides?.length ? "ready" : "draft",
+      history: [],
+      updated: new Date().toISOString(),
+    };
+    await store("put", restored);
+    const { history: _, ...result } = restored;
+    return result;
+  }
   let { history, ...current } = p;
   if (op === "history") return history.map(({ id, date }) => ({ id, date }));
   if (method === "GET") return current;

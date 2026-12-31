@@ -1,3 +1,4 @@
+import { embedPhoto } from "./artwork.js";
 import { savePowerPoint } from "./powerMotion.js";
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -46,12 +47,29 @@ async function capture(p, progress, live = false) {
       await Promise.all(
         Array.from(host.querySelectorAll("img"), (el) => el.decode()),
       );
+      if (!live) {
+        // html-to-image can miss container-query units; resolve them for a fixed 1440×810 capture host.
+        host.querySelectorAll("[style]").forEach((el) => {
+          const css = el.getAttribute("style");
+          if (css && /cq[wh]/.test(css)) {
+            el.setAttribute(
+              "style",
+              css
+                .replace(/([\d.]+)cqw/g, (_, n) => parseFloat(n) * 14.4 + "px")
+                .replace(/([\d.]+)cqh/g, (_, n) => parseFloat(n) * 8.1 + "px"),
+            );
+          }
+        });
+      }
       await new Promise((r) =>
         requestAnimationFrame(() => requestAnimationFrame(r)),
       );
       await document.fonts.ready;
       fonts ??= await getFontEmbedCSS(host);
       if (live) {
+        for (const img of host.querySelectorAll("img")) {
+          img.src = await embedPhoto(img.getAttribute("src"));
+        }
         images.push(host.firstChild.outerHTML);
         continue;
       }
@@ -91,6 +109,21 @@ async function capture(p, progress, live = false) {
   }
   return images;
 }
+export async function renderSlide(p, index) {
+  const slide = p.slides[index];
+  if (!slide) throw Error("That slide is unavailable.");
+  const images = await capture(
+    {
+      ...p,
+      previewCount: p.slides.length,
+      slides: [{ ...slide, number: index + 1 }],
+    },
+    () => {},
+    false,
+  );
+  if (!images[0]) throw Error("Could not render this slide.");
+  return images[0];
+}
 export async function renderDeck(p, fmt, progress) {
   if (fmt === "html" && p.slides.every((v) => v.editorial)) {
     downloadBlob(
@@ -129,6 +162,70 @@ export async function renderDeck(p, fmt, progress) {
       pdf.addImage(img, "PNG", 0, 0, 960, 540, undefined, "FAST");
     });
     pdf.save("AutoDeck.pdf");
+  } else if (fmt === "pdf-notes") {
+    const { jsPDF } = await import("jspdf");
+    const pdf = new jsPDF({
+      orientation: "landscape",
+      unit: "pt",
+      format: [960, 540],
+    });
+    const darkPage = () => {
+      pdf.setFillColor(18, 21, 30);
+      pdf.rect(0, 0, 960, 540, "F");
+    };
+    pages.forEach((img, i) => {
+      if (i) pdf.addPage([960, 540], "landscape");
+      pdf.addImage(img, "PNG", 0, 0, 960, 540, undefined, "FAST");
+      pdf.addPage([960, 540], "landscape");
+      darkPage();
+      const v = p.slides[i] || {};
+      pdf.setTextColor(160, 170, 195);
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(11);
+      pdf.text(
+        "SLIDE " + (i + 1) + " OF " + pages.length + "  ·  SPEAKER NOTES",
+        48,
+        52,
+      );
+      pdf.setTextColor(255, 255, 255);
+      pdf.setFontSize(25);
+      const title = pdf.splitTextToSize(String(v.title || "Untitled"), 864);
+      pdf.text(title, 48, 88);
+      let y = 88 + title.length * 30 + 12;
+      pdf.setFont("helvetica", "normal");
+      if (v.message) {
+        pdf.setFontSize(12);
+        pdf.setTextColor(180, 190, 210);
+        const msg = pdf.splitTextToSize(String(v.message), 864);
+        pdf.text(msg, 48, y);
+        y += msg.length * 17 + 18;
+      }
+      pdf.setTextColor(255, 255, 255);
+      pdf.setFontSize(16);
+      const notes = String(v.notes || "No speaker notes for this slide.");
+      const lines = pdf.splitTextToSize(notes, 864);
+      for (let line of lines) {
+        if (y > 500) {
+          pdf.addPage([960, 540], "landscape");
+          darkPage();
+          pdf.setTextColor(160, 170, 195);
+          pdf.setFont("helvetica", "bold");
+          pdf.setFontSize(11);
+          pdf.text(
+            "SLIDE " + (i + 1) + "  ·  SPEAKER NOTES (CONTINUED)",
+            48,
+            52,
+          );
+          pdf.setTextColor(255, 255, 255);
+          pdf.setFont("helvetica", "normal");
+          pdf.setFontSize(16);
+          y = 92;
+        }
+        pdf.text(line, 48, y);
+        y += 24;
+      }
+    });
+    pdf.save("AutoDeck-notes.pdf");
   } else if (fmt === "zip") {
     const { default: Zip } = await import("jszip"),
       zip = new Zip();

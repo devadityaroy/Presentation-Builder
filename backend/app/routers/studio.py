@@ -44,7 +44,7 @@ def status(model=Depends(local_client)):
     info = model.status()
     info["geminiConfigured"] = bool((os.getenv("GEMINI_API_KEY") or "").strip())
     info["geminiModel"] = (
-        (os.getenv("GEMINI_MODEL") or "gemini-helium").strip().removeprefix("models/")
+        (os.getenv("GEMINI_MODEL") or "gemini-4-helium").strip().removeprefix("models/")
     )
     info["nvidiaConfigured"] = bool((os.getenv("NVIDIA_API_KEY") or "").strip())
     return info
@@ -74,6 +74,17 @@ def finish(events, count, brief, provider=None, direction="", images="off"):
     for item in events:
         if "result" in item:
             result = balance(bound(item["result"], count, brief))
+            # Allocation owns the final order. Never replace a requested last slide
+            # or append an ungrounded recap after applying a slide limit.
+            result["imagesOff"] = images == "off"
+            if images == "off":
+                for slide in [*result["outline"], *result.get("reserve", [])]:
+                    if (slide.get("asset") or "").startswith("illustration-"):
+                        slide["asset"] = None
+                        if "baseline" in slide:
+                            slide["baseline"]["asset"] = None
+                        if slide["type"] == "image":
+                            slide["type"] = "essay"
             result["lengthNotice"] = result.get("lengthNotice", "")
             if provider in ("gemini", "nvidia") and not (
                 result.get("register") or result.get("timetable")
@@ -207,6 +218,7 @@ def create(
 def replan(a: dict, model=Depends(local_client)):
     brief = a.get("instruction", "") + "\n" + a["corpus"].get("brief", "")
     count = a.get("count") or requested(None, brief)
+    images = "off" if a.get("imagesOff") else "reuse"
     if a.get("engine") == "analysis":
         return stream(
             finish(
@@ -218,13 +230,13 @@ def replan(a: dict, model=Depends(local_client)):
                 brief,
                 a.get("provider"),
                 a.get("instruction", ""),
-                "reuse",
+                images,
             )
         )
     model.require()
     return stream(
         finish(
-            plan(model, a["corpus"], a["style"], brief, a["knowledge"]), count, brief
+            plan(model, a["corpus"], a["style"], brief, a["knowledge"]), count, brief, images=images
         )
     )
 
@@ -329,6 +341,7 @@ def edit_copy(request: EditRequest, model=Depends(local_client)):
 
 
 class IllustrationRequest(BaseModel):
+    vectorFallback: bool = False
     provider: str
     subject: str = Field(min_length=3, max_length=500)
 
@@ -339,4 +352,8 @@ def illustration(request: IllustrationRequest, model=Depends(local_client)):
 
     if len(request.subject.strip()) < 3:
         raise HTTPException(422, "Enter a subject for your picture.")
-    return {"image": generate(request.provider, request.subject.strip())}
+    try:
+        picture = generate(request.provider, request.subject.strip(), vector_fallback=request.vectorFallback)
+        return {"image": picture, "mode": picture.mode}
+    except LocalError as exc:
+        raise HTTPException(422, str(exc)) from exc

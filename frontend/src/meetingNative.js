@@ -1,3 +1,4 @@
+import { embedPhoto } from "./artwork.js";
 import { meetingLayout } from "./meeting.js";
 
 const color = (hex) => hex.slice(1);
@@ -43,7 +44,7 @@ export async function meetingSlide(slide, p, v) {
       ratio = im.naturalWidth / im.naturalHeight;
     }
     slide.addImage({
-      data,
+      data: await embedPhoto(data),
       ...area,
       w: area.h * ratio,
       sizing: { type: cover ? "cover" : "contain", w: area.w, h: area.h },
@@ -83,7 +84,7 @@ export async function meetingSlide(slide, p, v) {
         ...bounds(g),
         colW: g.widths.map((w) => w / 72),
         rowH: g.heights.map((h) => h / 72),
-        margin: [0.03, 0.09, 0.03, 0.09],
+        margin: [3, 7, 3, 7],
         autoPage: false,
         fontSize: g.size,
         valign: "middle",
@@ -91,13 +92,63 @@ export async function meetingSlide(slide, p, v) {
       },
     );
   }
+  if (page.kpis?.length) {
+    for (const kpi of page.kpis) {
+      const area = bounds(kpi);
+      slide.addShape("roundRect", {
+        ...area,
+        rectRadius: 0.08,
+        fill: { color: "0B173D" },
+        line: { color: color(page.accent), width: 1 },
+      });
+      slide.addText(kpi.label.toUpperCase(), {
+        ...font,
+        x: area.x + 0.1,
+        y: area.y + 0.06,
+        w: area.w - 0.2,
+        h: 0.22,
+        fontSize: 8.5,
+        bold: true,
+        color: color(page.accent),
+        fit: "shrink",
+      });
+      slide.addText(kpi.value, {
+        ...font,
+        x: area.x + 0.1,
+        y: area.y + 0.28,
+        w: area.w - 0.2,
+        h: area.h - 0.34,
+        fontSize: 14,
+        bold: true,
+        color: "FFFFFF",
+        fit: "shrink",
+      });
+    }
+  }
   if (page.chart) {
     const { data, plot } = page.chart;
     const pts = data.points;
     const columns = plot === "flow";
     const size = pts.length > 8 || page.chart.h < 240 ? 11 : 13;
+    const palette = (p.settings.style?.palette || [
+      "#00ebce",
+      "#00bedc",
+      "#009999",
+      "#ec6602",
+      "#f4b860",
+      "#7b61ff",
+    ]).map((x) => x.replace(/^#/, ""));
+    const chartType =
+      plot === "pie"
+        ? "pie"
+        : plot === "donut"
+          ? "doughnut"
+          : plot === "line"
+            ? "line"
+            : "bar";
+    const isCircular = chartType === "pie" || chartType === "doughnut";
     slide.addChart(
-      "bar",
+      chartType,
       [
         {
           name: data.name,
@@ -107,26 +158,48 @@ export async function meetingSlide(slide, p, v) {
       ],
       {
         ...bounds(page.chart),
-        barDir: columns ? "col" : "bar",
-        catAxisOrientation: columns ? "minMax" : "maxMin",
+        ...(chartType === "bar"
+          ? {
+              barDir: columns ? "col" : "bar",
+              catAxisOrientation: columns ? "minMax" : "maxMin",
+              barGapWidthPct: 70,
+            }
+          : {}),
+        ...(chartType === "line"
+          ? {
+              lineDataSymbol: "circle",
+              lineDataSymbolSize: 7,
+              lineSize: 2.5,
+            }
+          : {}),
+        ...(isCircular ? { holeSize: chartType === "doughnut" ? 55 : 0 } : {}),
         catAxisLabelFontFace: "Arial",
         catAxisLabelColor: color(page.ink),
         catAxisLabelFontSize: size,
         catAxisLabelPos: "low",
         catAxisLineShow: false,
-        showLegend: false,
+        showLegend: isCircular,
+        legendPos: "b",
+        legendColor: color(page.ink),
+        legendFontSize: 10,
         showTitle: false,
-        valAxisHidden: true,
-        valGridLine: { style: "none" },
-        showValue: true,
-        dataLabelColor: color(page.ink),
+        valAxisHidden: false,
+        valAxisLineShow: false,
+        valAxisLabelColor: isCircular || chartType === "line" ? color(page.ink) : color(page.paper),
+        valAxisLabelFontSize: isCircular || chartType === "line" ? 10 : 8,
+        valGridLine:
+          chartType === "line"
+            ? { color: "2A3B66", style: "dash" }
+            : { style: "none" },
+        showValue: !isCircular,
+        showPercent: isCircular,
+        dataLabelColor: isCircular ? "FFFFFF" : color(page.ink),
         dataLabelFormatCode: numberFormat(pts),
-        dataLabelPosition: "outEnd",
+        dataLabelPosition: isCircular ? "bestFit" : chartType === "line" ? "t" : "outEnd",
         dataLabelFontBold: true,
         dataLabelFontFace: "Arial",
-        dataLabelFontSize: size,
-        chartColors: [color(page.accent)],
-        barGapWidthPct: 70,
+        dataLabelFontSize: isCircular ? 11 : size,
+        chartColors: isCircular ? palette : [color(page.accent)],
       },
     );
   }
@@ -141,16 +214,11 @@ export async function meetingSlide(slide, p, v) {
   };
   slide.addText("Page " + page.page, {
     ...footer,
-    x: x / 72,
-    w: 52 / 72,
+    x: 840 / 72,
+    w: 88 / 72,
+    align: "right",
     bold: true,
   });
-  if (page.source)
-    slide.addText(page.source, {
-      ...footer,
-      x: (x + 56) / 72,
-      w: (872 - x) / 72,
-    });
   slide.addNotes([v.notes, v.sourceLine].filter(Boolean).join("\n"));
   return true;
 }

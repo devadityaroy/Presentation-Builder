@@ -8,7 +8,7 @@ function xmlDocument(xml) {
 }
 const nodes = (root, name) => [...root.getElementsByTagNameNS("*", name)];
 
-export async function validatePackage(zip, slides, rendered = false) {
+export async function validatePackage(zip, slides, rendered = false, imagesOff = false) {
   const read = async (path) => {
     const part = zip.file(path);
     if (!part) throw Error("PowerPoint is missing " + path);
@@ -17,6 +17,7 @@ export async function validatePackage(zip, slides, rendered = false) {
   const manifest = await read("ppt/presentation.xml");
   if (!slides.length || nodes(manifest, "sldId").length !== slides.length)
     throw Error("PowerPoint slide count mismatch. Export stopped.");
+  let pictureCount = 0;
   for (const [i, v] of slides.entries()) {
     const name = "slide" + (i + 1) + ".xml";
     const doc = await read("ppt/slides/" + name);
@@ -25,6 +26,7 @@ export async function validatePackage(zip, slides, rendered = false) {
       .join("")
       .replace(/\s/g, "");
     const pictures = nodes(doc, "blip");
+    pictureCount += pictures.length;
     const charts = nodes(doc, "chart");
     const fail = (why) => {
       throw Error(
@@ -36,6 +38,8 @@ export async function validatePackage(zip, slides, rendered = false) {
       );
     };
     if (!content && !pictures.length && !charts.length) fail("is empty");
+    if (!imagesOff && !v.hideArtwork && ["title","opening","image"].includes(v.type) && !pictures.length)
+      fail("is missing its photograph");
     if (rendered && !pictures.length) fail("has no rendered image");
     if (!rendered && v.editorial) {
       if (
@@ -84,6 +88,8 @@ export async function validatePackage(zip, slides, rendered = false) {
         fail("has an empty chart");
     }
   }
+  if (!pictureCount && !imagesOff && !slides.some(v => v.hideArtwork))
+    throw Error("No pictures were embedded. Check the deck artwork before exporting.");
 }
 
 // PowerPoint has no equivalent of the browser's measured object travel.
@@ -113,9 +119,13 @@ export async function savePowerPoint(
     const effect =
       project.settings.transition === "slide"
         ? '<p:push dir="l"/>'
-        : v.type === "chart"
+        : v.type === "chart" || v.type === "table"
           ? '<p:wipe dir="r"/>'
-          : "<p:fade/>";
+          : v.type === "comparison" || v.type === "process"
+            ? '<p:push dir="l"/>'
+            : v.type === "image"
+              ? '<p:cover dir="r"/>'
+              : "<p:fade/>";
     const transition =
       '<p:transition spd="' +
       (v.motion === "restrained" ? "fast" : "med") +
@@ -127,7 +137,7 @@ export async function savePowerPoint(
       xml.replace(/(<\/p:clrMapOvr>|<p:clrMapOvr\s*\/>)/, "$1" + transition),
     );
   }
-  await validatePackage(zip, project.slides, rendered);
+  await validatePackage(zip, project.slides, rendered, project.settings.imagesOff);
   const file = await zip.generateAsync({
     compression: "DEFLATE",
     type: "blob",

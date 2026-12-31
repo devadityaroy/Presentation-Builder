@@ -125,6 +125,8 @@ class Corpus:
                         r["values"] = r["values"][:used_width]
                     for r in table.get("totals", []):
                         r["values"] = r["values"][:used_width]
+                # Only Excel merged ranges carry labels across rows. Ordinary
+                # empty cells are missing values, even in a sparse first column.
             for j, pairs in points.items():
                 if len(pairs) < 2 or len(set(p["unit"] for p in pairs)) != 1:
                     continue
@@ -204,12 +206,32 @@ class Corpus:
                 header = None
                 cat_col = 0
             gap = False
+            sparse_leading = (
+                header is not None
+                and table is not None
+                and not table.get("totals")
+                and sum(bool(x) for x in header) < 2
+                and all(
+                    sum(bool(x) for x in row["values"]) <= 1
+                    for row in table["rows"]
+                )
+            )
             is_head = header is None or (
-                not table["rows"]
+                (not table["rows"] or sparse_leading)
                 and sum(bool(x) for x in header) < 2
                 and sum(bool(x) for x in values) > 1
             )
             if is_head:
+                if sparse_leading:
+                    old_refs = set(table.get("refs", []))
+                    for row in table["rows"]:
+                        old_refs.update(row.get("refs", []))
+                    for unit in self.units:
+                        if unit["id"] in old_refs:
+                            unit["kind"] = "metadata"
+                    if table in self.tables:
+                        self.tables.remove(table)
+                    points = {}
                 header = values
                 cat_col = (
                     0
@@ -237,7 +259,7 @@ class Corpus:
                 table["refs"] = refs
                 continue
             if re.fullmatch(
-                r"(grand )?total|subtotal", next((v for v in values if v), ""), re.I
+                r"(?:grand\s*total|sub\s*total|total)s?\s*:?", next((v for v in values if v), ""), re.I
             ):
                 table.setdefault("totals", []).append(
                     dict(values=values, refs=refs, row=n)
@@ -372,7 +394,16 @@ class Corpus:
 
         first_table = len(self.tables)
         has_records = any(
-            s.tables and not re.search(r"dictionary|lookup", s.title, re.I)
+            (s.tables and not re.search(r"dictionary|lookup|notes?|metadata", s.title, re.I))
+            or (
+                s.max_row >= 10
+                and s.max_column >= 3
+                and not re.search(
+                    r"^(?:overview|data[_\s-]*dictionary|field[_\s-]*dictionary|read[_\s-]*me|legend|dataset[_\s-]*notes?|notes?|metadata|glossary|definitions)$",
+                    s.title.strip(),
+                    re.I,
+                )
+            )
             for s in book
         )
         for sheet in book:
@@ -537,7 +568,7 @@ class Corpus:
             # Prefer the worksheet's actual table ranges over title and banner rows.
             blocks = [range_boundaries(t.ref) for t in sheet.tables.values()]
             helper = has_records and re.fullmatch(
-                r"(overview|data dictionary|field dictionary|read ?me|legend)",
+                r"(overview|data dictionary|field dictionary|read ?me|legend|dataset notes?|notes?|metadata|glossary|definitions)",
                 re.sub(r"[_\-]+", " ", sheet.title.strip()),
                 re.I,
             )
@@ -546,7 +577,26 @@ class Corpus:
 
                 data = list(rows())
                 if not read_grids(self, sheet, data):
-                    self.table(sheet.title, data, aggregates=aggregates)
+                    # Independent blocks separated by an entirely blank column
+                    # must not share a grouping dimension or metric totals.
+                    populated = [j for j in range(last_col) if any(
+                        row[j] is not None and str(row[j]).strip() for row in data)]
+                    blocks = []
+                    for j in populated:
+                        if not blocks or blocks[-1][1] != j:
+                            blocks.append([j, j + 1])
+                        else:
+                            blocks[-1][1] += 1
+                    def has_header(start, stop):
+                        first = next((r[start:stop] for r in data if any(
+                            x is not None for x in r[start:stop])), [])
+                        return len(first) >= 2 and all(isinstance(x, str) and x.strip() for x in first)
+                    if len(blocks) > 1 and all(has_header(*block) for block in blocks):
+                        for start, stop in blocks:
+                            name = f"{sheet.title} · {openpyxl.utils.get_column_letter(start+1)}:{openpyxl.utils.get_column_letter(stop)}"
+                            self.table(name, (row[start:stop] for row in data), aggregates=aggregates)
+                    else:
+                        self.table(sheet.title, data, aggregates=aggregates)
                 continue
             data = list(rows())
             if helper:

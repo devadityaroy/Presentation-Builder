@@ -130,6 +130,25 @@ chart_types = dict(
 )
 
 
+def add_artwork(slide, style, v, box):
+    """Use a local library photo in server exports."""
+    folder = Path(__file__).resolve().parents[1] / "art"
+    aliases = {"glass": "finance", "books": "education", "tech": "technology",
+               "lab": "health", "sea": "sky", "peak": "sky", "forest": "field"}
+    key = v.get("image") or style.get("image") or "facade"
+    library = {item.stem: item for item in folder.glob("*.jpg")}
+    source = library.get(aliases.get(key, key), library["facade"])
+    x, y, w, h = box
+    picture = slide.shapes.add_picture(str(source), x, y, w, h)
+    # Fill the mask without stretching the photograph.
+    width, height = picture.image.size
+    ratio = (width / height) / (w / h)
+    if ratio > 1:
+        picture.crop_left = picture.crop_right = (1 - 1 / ratio) / 2
+    else:
+        picture.crop_top = picture.crop_bottom = (1 - ratio) / 2
+
+
 def build(p, template=None):
     prs = open_template(template) if template else Presentation()
     if not template:
@@ -142,6 +161,8 @@ def build(p, template=None):
     report = [
         "Browser transitions, counters and chart motion use simplified entrances or static content. Check text fit and template placement."
     ]
+    cover_types = {"title", "opening", "image"}
+    has_cover = any(v["type"] in cover_types for v in p["slides"])
     for n, v in enumerate(p["slides"], 1):
         t = v["type"]
         th = p["theme"]
@@ -162,10 +183,24 @@ def build(p, template=None):
         def box(x, y, w, h):
             return tuple(map(int, (x * W, y * H, w * W, h * H)))
 
+        enabled = not p["settings"].get("imagesOff") and not v.get("hideArtwork")
+        illustrated = enabled and t in cover_types
+        banner = enabled and n == 1 and not has_cover
+        if illustrated:
+            add_artwork(slide, style, v, box(0.58, 0, 0.42, 1))
+        elif banner:
+            add_artwork(slide, style, v, box(0.74, 0.04, 0.2, 0.13))
+
         def label(text, y, h, size, key, shape=None):
             if not text:
                 return
-            if shape is None:
+            if illustrated or (banner and key == "title"):
+                width = 0.47 if illustrated else 0.65
+                if shape is not None:
+                    shape.text = ""
+                shape = slide.shapes.add_textbox(*box(0.06, y, width, h))
+                shape.text_frame.word_wrap = True
+            elif shape is None:
                 shape = slide.shapes.add_textbox(*box(0.06, y, 0.88, h))
                 shape.text_frame.word_wrap = True
             shape.text = str(text)
@@ -184,7 +219,10 @@ def build(p, template=None):
                     )
             targets.append((shape, v["animation"].get(key, {})))
 
-        label(v["title"], 0.05, 0.15, 32, "title", slide.shapes.title)
+        title_only = illustrated and not v["bullets"]
+        label(v["title"], 0.16 if title_only else 0.04, 0.31 if title_only else 0.14,
+              38 if title_only and len(v["title"]) < 38 else 26 if illustrated else 32,
+              "title", slide.shapes.title)
         body = next(
             (
                 a
@@ -193,7 +231,8 @@ def build(p, template=None):
             ),
             None,
         )
-        label(v["message"], 0.19, 0.09, 16, "message", body if t == "title" else None)
+        label(v["message"], 0.5 if title_only else 0.19, 0.33 if title_only else 0.09,
+              17 if title_only else 16, "message", body if t == "title" else None)
         d = (
             p["data"][v["d"]]
             if 0 <= v["d"] < len(p["data"])
@@ -289,10 +328,6 @@ def build(p, template=None):
                 19,
                 "bullet",
                 body if t in ("text", "comparison", "conclusion") else None,
-            )
-        if t == "image":
-            report.append(
-                f"Slide {n} uses text only in the server Office version. Use the web design export to keep imagery."
             )
         slide.notes_slide.notes_text_frame.text = v["notes"]
         timing(slide, sorted(targets, key=lambda item: item[1].get("order", 0)))

@@ -42,32 +42,52 @@ export function publicDeck(p) {
       d: -1,
     };
     if (v.editorial) {
-      const { emphasis, editorial, fit, alternate, motion, sourceLine, plot } =
-        v;
+      const { emphasis, editorial, fit, alternate, motion, plot, kpis } = v;
       const asset = ["opening", "closing", "image"].includes(type)
         ? v.asset
         : null;
-      if (asset) assets[asset] = p.settings.corpus.assets[asset];
+      if (asset && p.settings?.corpus?.assets?.[asset])
+        assets[asset] = p.settings.corpus.assets[asset];
       const chart =
         type === "chart" && v.chart
           ? {
               name: v.chart.name,
               category: v.chart.category,
-              points: v.chart.points.map(({ label, display, value }) => ({
-                label,
-                display,
-                value,
-              })),
+              points: (v.chart.points || []).map(
+                ({ label, display, value }) => ({
+                  label,
+                  display,
+                  value,
+                }),
+              ),
             }
           : null;
+      const companion =
+        type !== "table"
+          ? undefined
+          : p.settings?.style?.layout === "meeting"
+            ? companionChart(v)
+            : !v.heat
+              ? v.companion
+              : undefined;
       return {
         ...result,
         editorial,
         matrix: type === "table" ? v.matrix : undefined,
-        companion:
-          type === "table" && p.settings.style?.layout === "meeting"
-            ? companionChart(v)
-            : undefined,
+        companion: companion
+          ? {
+              name: companion.name,
+              category: companion.category,
+              points: (companion.points || []).map(
+                ({ label, display, value }) => ({
+                  label,
+                  display,
+                  value,
+                }),
+              ),
+            }
+          : undefined,
+        companionPlot: v.companionPlot,
         heat: v.heat,
         section: v.section,
         side: v.side,
@@ -78,13 +98,22 @@ export function publicDeck(p) {
         accent: v.accent,
         plotOverride: v.plotOverride,
         emphasis,
+        libraryCover: v.libraryCover,
+        hideArtwork: v.hideArtwork,
         asset,
         chart,
         fit,
         alternate,
         motion,
-        sourceLine,
         plot,
+        kpis: Array.isArray(kpis)
+          ? kpis
+              .slice(0, 6)
+              .map((k) => ({
+                label: String(k?.label ?? ""),
+                value: String(k?.value ?? ""),
+              }))
+          : undefined,
         dots:
           v.type === "statistic" && v.dots
             ? { value: v.dots.value, total: v.dots.total }
@@ -127,18 +156,20 @@ export function publicDeck(p) {
     slides,
     data,
     settings: {
-      style: p.settings.style,
-      transition: p.settings.transition,
+      style: p.settings?.style,
+      transition: p.settings?.transition,
+      imagesOff: p.settings?.imagesOff,
       corpus: { assets },
-      knowledge: {
-        overview: { subject: p.settings.knowledge?.overview.subject },
-      },
+      knowledge: { overview: {} },
     },
     theme: {},
   };
 }
 export function linkFor(p) {
-  const compressed = zlibSync(strToU8(JSON.stringify(publicDeck(p))));
+  return encode(publicDeck(p));
+}
+function encode(snapshot) {
+  const compressed = zlibSync(strToU8(JSON.stringify(snapshot)));
   if (compressed.length > 22000)
     throw Error(
       "This deck is too large for a reliable link. Export HTML instead.",
@@ -182,4 +213,38 @@ export function decode(s) {
         throw Error("Invalid slide colors");
   }
   return obj;
+}
+
+// Keep original images in the project and downloads. Only downsample link copies.
+export async function previewLink(project) {
+  const snapshot = publicDeck(project);
+  const { assets } = snapshot.settings.corpus;
+  try {
+    return { url: encode(snapshot) };
+  } catch (error) {
+    const entries = Object.entries(assets);
+    if (!entries.length || entries.length > 10) throw error;
+    for (const size of [300, 160, 96]) {
+      for (const [id, source] of entries) {
+        if (!source.startsWith("data:image/jpeg;base64,")) throw error;
+        const image = new Image();
+        image.src = source;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, size / Math.max(image.width, image.height));
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        canvas
+          .getContext("2d")
+          .drawImage(image, 0, 0, canvas.width, canvas.height);
+        assets[id] = canvas.toDataURL("image/jpeg", 0.64);
+      }
+      try {
+        return { url: encode(snapshot), compact: true };
+      } catch {
+        // Retry with a smaller thumbnail.
+      }
+    }
+    throw error;
+  }
 }

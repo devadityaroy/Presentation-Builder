@@ -14,6 +14,7 @@ NUMERIC = re.compile(r"([₹€$£¥]?)([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?
 
 def parse_value(raw):
     raw = raw.strip().replace("−", "-").replace("\u00a0", "")
+    raw = re.sub(r"^([+-])([₹€$£¥])", r"\2\1", raw)
     negative = raw.startswith("(") and raw.endswith(")")
     if negative:
         raw = raw[1:-1]
@@ -100,6 +101,50 @@ def point(label, n, unit, rows):
     )
 
 
+def correlations(table, columns, min_r=0.58):
+    rows = table["rows"]
+    if len(rows) < 6:
+        return []
+    from .narrative import PRIVATE, plain
+
+    nums = [
+        c
+        for c in columns
+        if c["numeric"]
+        and not PRIVATE.search(plain(c["name"]))
+        and len(c["parsed"]) >= 6
+    ]
+    found = []
+    for a_idx in range(len(nums)):
+        ca = nums[a_idx]
+        map_a = {id(r): float(n) for n, _, r in ca["parsed"]}
+        for b_idx in range(a_idx + 1, len(nums)):
+            cb = nums[b_idx]
+            map_b = {id(r): float(n) for n, _, r in cb["parsed"]}
+            pairs = [
+                (map_a[id(r)], map_b[id(r)])
+                for r in rows
+                if id(r) in map_a and id(r) in map_b
+            ]
+            if len(pairs) < 6:
+                continue
+            xs = [p[0] for p in pairs]
+            ys = [p[1] for p in pairs]
+            mx = sum(xs) / len(xs)
+            my = sum(ys) / len(ys)
+            num = sum((x - mx) * (y - my) for x, y in pairs)
+            den = math.sqrt(
+                sum((x - mx) ** 2 for x in xs) * sum((y - my) ** 2 for y in ys)
+            )
+            if den <= 0:
+                continue
+            r_val = num / den
+            if abs(r_val) >= min_r:
+                found.append((abs(r_val), round(r_val, 2), ca["name"], cb["name"], len(pairs)))
+    found.sort(reverse=True)
+    return found[:2]
+
+
 def analyze_table(table, focus):
     rows = table["rows"]
     columns = profile(table)
@@ -127,11 +172,21 @@ def analyze_table(table, focus):
             for q in columns
         ):
             c["mixed"] = True
+            c["numeric"] = False
             continue
         insights.append(finding(c, columns, rows, focus))
-    cat_limit = len(labels) if (not insights or focus == "Composition") else 3
+    cat_limit = len(labels) if (not insights or focus == "Composition") else 5
     added_cats = 0
-    for c in labels:
+    # Prioritize clean grouping columns (2..15 distinct values) before long-tail categories.
+    ordered_labels = sorted(
+        labels,
+        key=lambda c: (
+            0 if 2 <= len(c["counts"]) <= 12 else 1,
+            -sum(c["counts"].values()),
+            len(c["counts"]),
+        ),
+    )
+    for c in ordered_labels:
         if added_cats >= cat_limit:
             break
         if (
@@ -144,14 +199,29 @@ def analyze_table(table, focus):
         counts = c["counts"]
         if len(counts) == len(rows) and (len(rows) > 10 or bool(insights)):
             continue
-        if insights and (
-            not (2 <= len(counts) <= 8)
+        if len(rows) > 15 and len(counts) >= len(rows) * 0.75:
+            continue
+        if (
+            not (2 <= len(counts) <= 45)
             or c["identifier"]
             or re.match(r"^(month|period|quarter|day|week|year|date|fy)$", c["name"], re.I)
         ):
             continue
         if max(map(len, counts)) > 46:
             continue
+        # Show the primary measure by secondary dimensions, not just category frequencies.
+        if insights and focus != "Composition" and not c["missing"] and not c["mixed"]:
+            primary = next((q for q in metrics if q["numeric"] and not q["mixed"]
+                            and not PRIVATE.search(plain(q["name"]))), None)
+            if primary and insights[0].get("chart") and insights[0]["chart"]["category"] != plain(c["name"]):
+                split = finding(primary, [c], rows, focus)
+                if split.get("chart") and split["chart"]["category"] == plain(c["name"]):
+                    split.update(title=f"{split['chart']['name']} by {plain(c['name']).lower()}",
+                                 metricName=c["name"], stat=split["message"])
+                    split.pop("summary", None)
+                    insights.append(split)
+                    added_cats += 1
+                    continue
         top = counts.most_common(7)
         keys = {k for k, _ in top}
         pts = [
@@ -192,6 +262,10 @@ def analyze_table(table, focus):
                 else []
             ),
         ]
+        tied = sum(n == top[0][1] for n in counts.values())
+        if tied > 1:
+            msg = f"{tied} {c['name'].lower()} groups tied at {top[0][1]:,} records each ({share:.1%} of {len(rows):,})."
+            cat_bullets = [f"{k} · {n:,} records ({n / len(rows):.1%})." for k, n in top[:3]]
         insights.append(
             dict(
                 title="Composition by " + c["name"].lower(),
@@ -449,6 +523,7 @@ def offline(corpus, focus="", direction="", reason="", meeting=False):
     register_used = False
     ledger_used = False
     wide = False
+    primary_group = max(groups, key=lambda g: len(g[0]["rows"])) if groups else None
     if ledger_table and ledger(ledger_table, summaries, corpus, add, focus, warnings):
         ledger_used = True
         title = slides[0]["title"]
@@ -469,10 +544,11 @@ def offline(corpus, focus="", direction="", reason="", meeting=False):
         title = slides[0]["title"]
         groups = []
     elif len(tables) == 1 and (
-        housing(tables[0], corpus, add, warnings)
+        (len(tables) == 1 and housing(tables[0], corpus, add, warnings))
         or (
-            (len(tables[0]["header"]) >= 10 or len(groups[0][1]) >= 5)
-            and overview_findings(tables[0], groups[0][1], index, add)
+            (len(primary_group[0]["header"]) >= 6 or len(primary_group[1]) >= 5)
+            and len(primary_group[0]["rows"]) >= 6
+            and overview_findings(primary_group[0], primary_group[1], index, add)
         )
     ):
         wide = True
@@ -491,7 +567,8 @@ def offline(corpus, focus="", direction="", reason="", meeting=False):
     # term frequency, keep source order, and leave every passage in the index.
     prose = [u for u in originals if u["kind"] != "image" and u != heading]
     if (
-        meeting
+        (meeting or any(u["kind"].lower().startswith("heading")
+                        or re.search(r"(?m)^#{1,6}\s+", u["text"]) for u in originals))
         and not slides
         and originals
         and len(corpus["files"]) == 1
@@ -504,6 +581,18 @@ def offline(corpus, focus="", direction="", reason="", meeting=False):
     ):
         title = slides[0]["title"]
         prose = []
+    # A PDF page rendering and its text describe a single source, not two topics.
+    pages = {(u["file"], u["location"].removesuffix(" · page view")): u
+             for u in originals if u["asset"] and u["location"].endswith(" · page view")}
+    page_text = defaultdict(list)
+    extra = []
+    for unit in prose:
+        key = (unit["file"], unit["location"].split(" · part ")[0])
+        if key in pages:
+            page_text[key].append(unit)
+        else:
+            extra.append(unit)
+    prose = extra
     if prose:
         ending = slides.pop() if slides and slides[-1]["type"] == "closing" else None
         terms = lambda s: set(re.findall(r"\w{4,}", s.casefold()))
@@ -548,20 +637,32 @@ def offline(corpus, focus="", direction="", reason="", meeting=False):
             )
         if ending:
             slides.append(ending)
+    ending = slides.pop() if slides and slides[-1]["type"] == "closing" else None
     for u in originals:
-        if u["asset"]:
-            add(
-                Path(u["file"]).stem,
-                u["location"],
-                u["text"],
-                [u["id"]],
-                "context",
-                "image",
-                asset=u["asset"],
-            )
-            warnings.append(
-                f"{u['file']} · {u['location']} requires visual review. No OCR was used."
-            )
+        if not u["asset"]:
+            continue
+        page = u["location"].removesuffix(" · page view")
+        passages = page_text.get((u["file"], page), [])
+        lines = [" ".join(x.split()) for passage in passages
+                 for x in passage["text"].splitlines() if x.strip()]
+        headline = f"{Path(u['file']).stem} · {page}"
+        if lines and len(lines[0]) <= 85:
+            headline = lines.pop(0)
+        if any(s["title"] == headline for s in slides):
+            headline += f" · {page}"
+        captions = [x for x in lines if 8 <= len(x) <= 160 and len(x.split()) >= 3][:3]
+        layout = "opening" if not slides else "image"
+        v = add(headline, captions[0] if captions else page,
+                "\n".join(p["text"] for p in passages) or u["text"],
+                [u["id"], *[p["id"] for p in passages]], "context", layout,
+                asset=u["asset"], bullets=captions[1:])
+        v["alternate"] = len(slides) % 2 == 0
+        if not passages:
+            warnings.append(f"{u['file']} · {page} requires visual review. No OCR was used.")
+    if ending:
+        slides.append(ending)
+    elif pages and len(slides)>1 and slides[-1]["type"] == "image":
+        slides[-1]["type"] = "closing"
     if not slides and heading:
         add(
             title,
@@ -606,7 +707,7 @@ def offline(corpus, focus="", direction="", reason="", meeting=False):
     )
     used = len(slides)
     if wide:
-        additional_topics(tables[0], index, add, corpus)
+        additional_topics(primary_group[0], index, add, corpus)
         for fact in facts[used:]:
             fact["essential"] = False
         # Give each section a turn before returning to another field in it.
@@ -631,6 +732,7 @@ def offline(corpus, focus="", direction="", reason="", meeting=False):
                 "trace",
                 "dots",
                 "matrix",
+                "kpis",
                 "asset",
             )
             if k in v

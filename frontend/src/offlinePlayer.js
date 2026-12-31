@@ -1,4 +1,5 @@
 import css from "./editorial.css?inline";
+import coverStyles from "./covers.css?inline";
 import motion from "./transition.js?raw";
 
 // The only dynamic markup is React-rendered slide DOM. No serialized project,
@@ -33,6 +34,7 @@ export function player(p, slides, fonts) {
  svg,img{display:block;vertical-align:middle}svg{overflow:hidden}b,strong{font-weight:bolder}
  ${fonts}
  ${css}
+ ${coverStyles}
  </style></head><body><main></main><nav><button id="prev">Previous</button><span aria-live="polite"></span><button id="next">Next</button></nav>
  ${pages}
  <script>

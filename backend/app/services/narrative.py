@@ -1,20 +1,22 @@
 """Make a distinction between measures, categories, and display choices."""
 
 import re
+import calendar
+from datetime import date
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 from statistics import median
 from .analysis import cell, fmt, point, refs
 
 ADDITIVE = re.compile(
-    r"\b(sales|revenue|expenses?|costs?|cogs|income|spend|orders|units|quantity|qty|amount|profit|downloads|visits|applications|tickets|shipments|placements|received|closed|counts?|volume|transactions|hours|enrolments|enrollments)\b",
+    r"\b(sales|revenue|expenses?|costs?|cogs|income|spend|orders|units|quantity|qty|amount|profit|sold|downloads|visits|applications|tickets|shipments|placements|received|closed|counts?|volume|transactions|hours|enrolments|enrollments)\b",
     re.I,
 )
 INTENSIVE = re.compile(
     r"\b(average|mean|median|rate|margin|percent|share|price|per|ratio|balance|index|score|cumulative|ytd|unit cost)\b|%",
     re.I,
 )
-TIME = re.compile(r"^(month|period|quarter|day|week|year|date|fy)$", re.I)
+TIME = re.compile(r"^(?:(?:order|sale|transaction|invoice|report|fiscal|calendar)[ _])?(month|period|quarter|day|week|year|date|fy)$", re.I)
 PRIVATE = re.compile(
     r"\b(phone|email|mobile|person|name|address|passport|contact|notes|identifier|account|ssn|id|password)\b",
     re.I,
@@ -23,6 +25,88 @@ PRIVATE = re.compile(
 
 def plain(s):
     return re.sub(r"\s+", " ", s.replace("_", " ")).strip()
+
+
+def histogram_bins(numbers, triples, unit):
+    """Group numeric entries into readable bands for a distribution chart."""
+    distinct = sorted(set(numbers))
+    if len(distinct) <= 8:
+        return [
+            (
+                fmt(value, unit),
+                Decimal(sum(1 for n, _, _ in triples if n == value)),
+                [r for n, _, r in triples if n == value],
+            )
+            for value in distinct
+        ]
+    low, high = min(numbers), max(numbers)
+    span = high - low
+    if span <= 0:
+        return []
+    raw = span / Decimal(8)
+    base = Decimal(1).scaleb(raw.adjusted())
+    step = base
+    for multiple in (1, 2, 5, 10):
+        step = base * multiple
+        if step >= raw:
+            break
+    count = int((span / step).to_integral_value(rounding=ROUND_CEILING)) or 1
+    if count > 12:
+        step *= 2
+        count = int((span / step).to_integral_value(rounding=ROUND_CEILING)) or 1
+    count = max(1, min(count, 12))
+    buckets = [[] for _ in range(count)]
+    for n, _, r in triples:
+        index = int((n - low) // step)
+        buckets[max(0, min(index, count - 1))].append((n, r))
+    bins = []
+    for index, bucket in enumerate(buckets):
+        lower = low + step * index
+        upper = min(high, lower + step)
+        if bucket:
+            value = Decimal(len(bucket))
+            label = f"{fmt(lower)} to {fmt(upper)}"
+            bins.append((label, value, [r for _, r in bucket]))
+        elif bins:
+            # Keep gaps visible without leading or trailing empty bands.
+            bins.append((f"{fmt(lower)} to {fmt(upper)}", Decimal(0), []))
+    return bins
+
+
+def chronological(groups):
+    """Sort only when every label belongs to the same unambiguous calendar."""
+    months = {name.casefold(): i for names in (calendar.month_name, calendar.month_abbr)
+              for i, name in enumerate(names) if i}
+    keys = {}
+    for label in groups:
+        key = label.lower().strip()
+        if key in months:
+            value = ("month", months[key])
+        elif key.isdigit() and len(key) <= 6:
+            value = ("number", int(key))
+        elif m := re.fullmatch(r"q(\d{1,2})(?:[ -]+(\d{4}))?", key):
+            value = ("quarter" if m[2] else "q", int(m[2] or 0), int(m[1]))
+        else:
+            try:
+                value = ("date", date.fromisoformat(key + "-01" if len(key) == 7 else key))
+            except ValueError:
+                return groups
+        keys[label] = value
+    if len({v[0] for v in keys.values()}) != 1:
+        return groups
+    return dict(sorted(groups.items(), key=lambda pair: keys[pair[0]]))
+
+
+def headline_kpi(f):
+    """Never label a chart point as the aggregate of a whole column."""
+    summary = f.get("summary")
+    if not summary:
+        return None
+    name = plain(f["metricName"]).replace("%", "").strip()
+    if "total" in summary:
+        return dict(label=name, value=summary["total"])
+    return dict(label="Median " + name if f["stat"].startswith("Median ") else "Avg. " + name,
+                value=summary["median" if f["stat"].startswith("Median ") else "average"])
 
 
 def finding(c, columns, rows, focus):
@@ -71,6 +155,7 @@ def finding(c, columns, rows, focus):
             or additive
             or use_median
             or (2 <= len(q["counts"]) <= 12 and len(numbers) >= 4)
+            or (len(numbers) >= 8 and not q["identifier"])
         ),
         None,
     )
@@ -97,11 +182,33 @@ def finding(c, columns, rows, focus):
         stat = f"Median {name.lower()} was {emphasis}."
         message = stat
     if dim:
-        use_avg = not use_median and not additive and len(dim["counts"]) < len(rows)
         groups = defaultdict(list)
         for n, _, r in triples:
             groups[cell(r, dim["i"])].append((n, r))
         ordered = bool(TIME.match(dim["name"]))
+        year_agg = False
+        if ordered:
+            groups = chronological(groups)
+        if ordered and len(groups) > 24:
+            by_year = defaultdict(list)
+            for k, g in groups.items():
+                match = re.search(r"(?:19|20)\d{2}", str(k))
+                if match:
+                    by_year[match.group(0)].extend(g)
+            if len(by_year) == 1 and all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", k) for k in groups):
+                by_month = defaultdict(list)
+                for k, values in groups.items():
+                    by_month[k[:7]].extend(values)
+                if len(by_month) >= 2:
+                    groups = dict(by_month)
+            if 2 <= len(by_year) < len(groups) and sum(map(len, by_year.values())) == len(triples):
+                groups = dict(sorted(by_year.items()))
+                year_agg = True
+        use_avg = (
+            not use_median
+            and not additive
+            and any(len(group) > 1 for group in groups.values())
+        )
         pts = [
             point(
                 k,
@@ -127,13 +234,19 @@ def finding(c, columns, rows, focus):
             equal = high["value"] == low["value"]
             if not ordered:
                 pts.sort(key=lambda p: -p["value"])
-            axis = plain(dim["name"])
+            axis = "Year" if year_agg else "Month" if ordered and all(re.fullmatch(r"\d{4}-\d{2}", k) for k in groups) else plain(dim["name"])
             metric = (
                 ("Median " if use_median else "Average " if use_avg else "") + name
             )
             if equal:
                 title = f"{metric} was the same across all {len(pts)} groups"
                 message = f"Each group recorded {high['display']}."
+                if additive and len(pts) <= 8:
+                    chart = dict(name=metric, category=axis, points=pts)
+                    emphasis = ""
+                    subjects = f"{pts[0]['label']} and {pts[1]['label']}" if len(pts) == 2 else f"All {len(pts)} {axis.lower()} groups"
+                    message = f"{subjects} each recorded {high['display']} in {name.lower()}."
+                    bullets = [stat, f"Each group accounted for {1/len(pts):.1%} of the total."] if total > 0 and min(numbers) >= 0 else [stat]
             elif ordered:
                 first, last = pts[0], pts[-1]
                 title = f"{metric} by {axis.lower()}"
@@ -175,26 +288,91 @@ def finding(c, columns, rows, focus):
                         message = f"{high['label']} accounted for {share:.1%} of the total ({high['display']} of {fmt(total,unit)})."
                     if len(pts) > 2:
                         message += f" {pts[1]['label']} recorded {pts[1]['display']}."
-            if not equal and len(pts) <= 12:
-                chart = dict(name=metric, category=axis, points=pts)
-                emphasis = ""
-            elif not equal and additive and not ordered:
-                remaining = pts[6:]
-                group_rows = [r for p in remaining for _, r in groups[p["label"]]]
-                rest = sum(n for p in remaining for n, r in groups[p["label"]])
-                chart = dict(
-                    name=metric,
-                    category=axis,
-                    points=pts[:6] + [point("Other groups", rest, unit, group_rows)],
-                )
-                emphasis = ""
+            if not equal:
+                if ordered and len(pts) <= 24:
+                    chart = dict(name=metric, category=axis, points=pts)
+                    emphasis = ""
+                elif not ordered and len(pts) <= 12:
+                    chart = dict(name=metric, category=axis, points=pts)
+                    emphasis = ""
+                elif not ordered and len(pts) > 12:
+                    remaining = pts[6:]
+                    group_rows = [
+                        r for p in remaining for _, r in groups[p["label"]]
+                    ]
+                    rest = [
+                        n for p in remaining for n, _ in groups[p["label"]]
+                    ]
+                    if use_median:
+                        other = median(rest)
+                    elif additive:
+                        other = sum(rest, Decimal(0))
+                    else:
+                        other = (
+                            sum(rest, Decimal(0)) / Decimal(len(rest))
+                        ).quantize(Decimal("0.01"))
+                    chart = dict(
+                        name=metric,
+                        category=axis,
+                        points=pts[:6]
+                        + [point("Other groups", other, unit, group_rows)],
+                    )
+                    emphasis = ""
             if chart and not equal:
                 bullets = [
                     f"Leader: {high['label']} ({high['display']}).",
                     f"Lowest: {low['label']} ({low['display']}).",
                     f"Overall spread: {fmt(min(numbers), unit)} to {fmt(max(numbers), unit)} across {len(numbers):,} entries.",
                 ]
+                if any(p["label"] == "Other groups" for p in chart["points"]):
+                    bullets[2] = (
+                        f"Other groups combine the remaining {len(pts) - 6:,} groups; "
+                        f"{fmt(min(numbers), unit)} to {fmt(max(numbers), unit)} overall."
+                    )
+                if ordered:
+                    change = Decimal(str(pts[-1]["value"])) - Decimal(str(pts[0]["value"]))
+                    bullets = [
+                        f"Peak in {high['label']} at {high['display']}.",
+                        f"Low in {low['label']} at {low['display']}.",
+                    ]
+                    if additive and not missing:
+                        bullets.append(stat)
+                    elif unit != "%" and change:
+                        bullets.append(f"Net change from {pts[0]['label']} to {pts[-1]['label']}: {fmt(change, unit)}.")
+                elif len(pts) <= 12:
+                    gap = Decimal(str(high["value"])) - Decimal(str(low["value"]))
+                    spread = f"{fmt(gap)} percentage points" if unit == "%" else fmt(gap, unit)
+                    bullets = [
+                        f"The gap between {high['label']} and {low['label']} was {spread}.",
+                        f"{low['label']} recorded {low['display']}." if additive else f"Average across {len(numbers):,} entries: {fmt(avg_all, unit)}.",
+                    ]
+                    if additive and len(pts) > 2 and min(numbers) >= 0 and total > 0:
+                        share = sum(Decimal(str(p["value"])) for p in pts[:2]) / total
+                        bullets.insert(0, f"{high['label']} and {pts[1]['label']} together contributed {share:.1%} of {name.lower()}.")
                 bullets = bullets[:3]
+    if not chart and dim is None and len(numbers) >= 8 and min(numbers) != max(numbers):
+        bins = histogram_bins(numbers, triples, unit)
+        if len(bins) >= 2:
+            chart = dict(
+                name="Records",
+                category=name,
+                points=[
+                    point(label, count, "", bin_rows)
+                    for label, count, bin_rows in bins
+                ],
+            )
+            common = max(bins, key=lambda item: item[1])
+            title = f"Distribution of {name.lower()}"
+            message = (
+                f"{name} ranged from {fmt(min(numbers), unit)} to {fmt(max(numbers), unit)} "
+                f"across {len(numbers):,} entries; the most common band was "
+                f"{common[0]} with {int(common[1]):,} entries."
+            )
+            bullets = [
+                f"Most common band: {common[0]} · {int(common[1]):,} entries.",
+                f"Central tendency: average {fmt(avg_all.quantize(Decimal('0.01')), unit)}, median {fmt(med_all, unit)}.",
+                f"Coverage: {len(numbers):,} of {len(rows):,} entries populated.",
+            ]
     if not chart and not emphasis:
         if min(numbers) == max(numbers):
             emphasis = fmt(numbers[0], unit)
@@ -228,6 +406,15 @@ def finding(c, columns, rows, focus):
                 warning = f"{empty} has a blank entry for {name}."
         message += " " + warning
         stat += " " + warning
+    summary = dict(
+        count=len(numbers),
+        minimum=fmt(min(numbers), unit),
+        average=fmt(avg_all.quantize(Decimal("0.01")), unit),
+        median=fmt(med_all, unit),
+        maximum=fmt(max(numbers), unit),
+    )
+    if additive:
+        summary["total"] = fmt(total, unit)
     return dict(
         title=title,
         message=message,
@@ -239,7 +426,28 @@ def finding(c, columns, rows, focus):
         kind="comparison" if chart else "finding",
         rows=rows,
         metricName=c["name"],
+        summary=summary,
     )
+
+
+def paired_measures(first, second):
+    """Join comparable measures from one table by group, independent of rank."""
+    a, b = first.get("chart"), second.get("chart")
+    if not (a and b and first.get("summary") and second.get("summary")):
+        return None
+    if a["category"] != b["category"] or a["name"] == b["name"]:
+        return None
+    if not 2 <= len(b["points"]) <= 7 or len(a["points"]) != len(b["points"]):
+        return None
+    index = {p["label"]: p for p in a["points"]}
+    if ("Other groups" in index or len(index) != len(a["points"])
+            or set(index) != {p["label"] for p in b["points"]}):
+        return None
+    rows = [[p["label"], index[p["label"]]["display"], p["display"]] for p in b["points"]]
+    matrix = [[a["category"], a["name"], b["name"]], *rows]
+    if any(len(str(cell)) > 22 for row in matrix for cell in row):
+        return None
+    return matrix
 
 
 def general(groups, add, title):
@@ -250,10 +458,11 @@ def general(groups, add, title):
     if len(groups) > 1:
         subject = subject.split(" and ")[0] + " review"
     fields = [plain(f["metricName"]) for _, f in findings]
+    metric_fields = [plain(f["metricName"]) for _, f in findings if f.get("summary")]
     topics = list(
         dict.fromkeys(
             "Pass rate" if x.lower().strip() == "pass %" else x.replace("%", "").strip()
-            for x in fields[:3]
+            for x in (metric_fields or fields)[:3]
         )
     )
     subtitle = (
@@ -264,8 +473,9 @@ def general(groups, add, title):
     def line(t, f):
         return (t["location"].strip() + " · " if len(groups) > 1 else "") + f["stat"]
 
-    opening_bullets = [line(t, f) for t, f in findings[:3] if len(line(t, f)) < 115]
-    add(
+    kpis = [k for _, f in findings if (k := headline_kpi(f)) and len(k["value"]) <= 18 and len(k["label"]) <= 24][:3]
+    opening_bullets = [] if kpis and len(groups) == 1 else [line(t, f) for t, f in findings[:2] if len(line(t, f)) < 115]
+    opening = add(
         subject,
         subtitle if subtitle.casefold() != subject.casefold() else first["stat"],
         first["notes"],
@@ -275,6 +485,8 @@ def general(groups, add, title):
         bullets=opening_bullets,
     )
 
+    if len(groups) == 1 and kpis:
+        opening["kpis"] = kpis
     # Give related measures a common scale of comparison without mixing their units.
     if (
         len(groups) == 1
@@ -302,6 +514,7 @@ def general(groups, add, title):
                 "comparison",
                 "chart",
                 data[0],
+                bullets=first.get("bullets", [])[:2],
             )
             v.update(priority=97, fields=fields[:1])
             last = findings[-1][1]
@@ -370,8 +583,19 @@ def general(groups, add, title):
                 "closing",
                 bullets=[f["stat"] for _, f in findings[1:]],
             )
-            recap.update(priority=99, section="Summary")
+            recap.update(priority=99, section="Summary", keepHeadline=True)
             return
+    pair = paired_measures(first, findings[1][1]) if len(groups) == 1 and len(findings) >= 3 else None
+    takeaway = ""
+    if pair:
+        a, b = first["chart"], findings[1][1]["chart"]
+        peaks = [max(series["points"], key=lambda p: p["value"]) for series in (a, b)]
+        if all(sum(pt["value"] == peak["value"] for pt in series["points"]) == 1
+               for series, peak in zip((a, b), peaks)):
+            if peaks[0]["label"] == peaks[1]["label"]:
+                takeaway = f"{peaks[0]['label']} had the highest {a['name'].lower()} and {b['name'].lower()}"
+            else:
+                takeaway = f"{a['name']} peaked in {peaks[0]['label']} and {b['name'].lower()} in {peaks[1]['label']}"
     if len(findings) >= 3:
         picks = []
         for item in findings:
@@ -382,19 +606,32 @@ def general(groups, add, title):
                 picks.append(item)
         picks = picks[:4]
         summary = add(
-            "Key findings",
+            takeaway if takeaway and len(takeaway) <= 64 else "Key findings",
             line(*picks[0]),
             "\n".join(f["notes"] for t, f in picks),
             ids,
             "finding",
             "essay",
-            bullets=[line(t, f) for t, f in picks[1:]],
+            bullets=[line(t, f) for t, f in picks[1:] if line(t, f) != picks[0][1]["message"]],
         )
         summary.update(priority=99, section="Executive summary")
     for n, (t, f) in enumerate(findings):
         headline = f["title"]
         if len(groups) > 1:
             headline = t["location"].strip() + " · " + headline
+        if n == 1 and pair:
+            axis, one, two = pair[0]
+            label, left, right = pair[1]
+            message = f"{label} recorded {left} in {one.lower()} and {right} in {two.lower()}."
+            if two.lower() in {"units", "orders", "tickets", "visits", "placements"}:
+                message = f"{label} recorded {left} in {one.lower()} across {right} {two.lower()}."
+            table = add(
+                f"{one} and {two.lower()} by {axis.lower()}", message,
+                first["notes"] + "\n" + f["notes"], refs(f["rows"] + first["rows"]),
+                "comparison", "table", f["chart"], bullets=f.get("bullets", [])[:2],
+            )
+            table.update(matrix=pair, companion=f["chart"], priority=93, fields=fields[:2])
+            continue
         v = add(
             headline,
             f["message"],
@@ -407,6 +644,82 @@ def general(groups, add, title):
             bullets=f.get("bullets"),
         )
         v.update(fields=[f["metricName"]], priority=92 if n == 0 else 72)
+    if len(findings) == 1:
+        f = findings[0][1]
+        summary = f.get("summary")
+        metric_name = plain(f["metricName"])
+        if summary:
+            stats = [
+                ("Records", f"{summary['count']:,}"),
+                ("Minimum", summary["minimum"]),
+                ("Average", summary["average"]),
+                ("Median", summary["median"]),
+                ("Maximum", summary["maximum"]),
+            ]
+            if summary.get("total") is not None:
+                stats.insert(1, ("Total", summary["total"]))
+            table = add(
+                "Summary statistics · " + metric_name,
+                f"{metric_name} summarized across {summary['count']:,} populated entries in the source table.",
+                f["notes"],
+                ids,
+                "finding",
+                "table",
+                bullets=[
+                    f"Minimum: {summary['minimum']}.",
+                    f"Average: {summary['average']} · Median: {summary['median']}.",
+                    f"Maximum: {summary['maximum']}.",
+                ],
+            )
+            table.update(
+                priority=90,
+                fields=[f["metricName"]],
+                matrix=[["Statistic", "Value"], *[[key, value] for key, value in stats]],
+            )
+        close = add(
+            "Summary & key takeaways",
+            f["stat"],
+            f["notes"],
+            refs(f["rows"]),
+            "finding",
+            "closing",
+            bullets=list(f.get("bullets", []))[:2] or [f["stat"]],
+        )
+        close.update(priority=100, section="Summary", keepHeadline=True)
+    elif len(findings) == 2 and all(f.get("summary") for _, f in findings):
+        matrix = [["Metric", "Minimum", "Average", "Median", "Maximum"]]
+        for _, f in findings:
+            s = f["summary"]
+            matrix.append(
+                [
+                    plain(f["metricName"]),
+                    s["minimum"],
+                    s["average"],
+                    s["median"],
+                    s["maximum"],
+                ]
+            )
+        stats_table = add(
+            "Summary statistics",
+            "Summary statistics for "
+            + plain(findings[0][1]["metricName"])
+            + " and "
+            + plain(findings[1][1]["metricName"])
+            + " across the source entries.",
+            "\n".join(f["notes"] for _, f in findings),
+            ids,
+            "finding",
+            "table",
+            bullets=[
+                f"Minimum: {findings[0][1]['summary']['minimum']} to {findings[1][1]['summary']['minimum']}.",
+                f"Maximum: {findings[0][1]['summary']['maximum']} to {findings[1][1]['summary']['maximum']}.",
+            ],
+        )
+        stats_table.update(
+            priority=88,
+            fields=[f["metricName"] for _, f in findings],
+            matrix=matrix,
+        )
     if len(findings) >= 3:
         missing = [
             (t, f)
@@ -432,27 +745,40 @@ def general(groups, add, title):
                     )
                     + " Confirm that each entry belongs in the totals.",
                 )
-            add(
-                "Checks before sharing",
-                actions[0],
-                "Repeated rows are retained. Missing entries are excluded from the relevant measure.",
-                ids,
-                "finding",
-                "closing",
-                bullets=actions[1:],
-            )
+        else:
+            actions = []
+        key_points = [line(t, f) for t, f in findings[:3]]
+        message = key_points[0]
+        details = actions + [x for x in key_points[1:] if x != message]
+        if len(groups) == 1 and first.get("chart") and not actions:
+            message = first["bullets"][0] if first.get("bullets") else first["message"]
+            details = [first["message"], *[f["message"] for _, f in findings[1:3] if f["message"] != first["message"]]]
+        if takeaway and not actions:
+            # The combined statement belongs to the two measures. Keep a separate
+            # dimension in the recap instead of repeating the same ranking twice.
+            details = [takeaway + ".", *(f["message"] for _, f in findings[2:4])]
+        close = add(
+            "Data checks" if actions else "What the results show",
+            message,
+            "\n".join(f["notes"] for _, f in findings[:4]),
+            ids,
+            "finding",
+            "closing",
+            bullets=list(dict.fromkeys(x for x in details if x != message))[:3],
+        )
+        close.update(priority=100, section="Conclusion", keepHeadline=True)
     elif len(findings) == 2:
         msg = " ".join(line(t, f) for t, f in findings)
         if len(msg) <= 220:
             v = add(
-                "Results at a glance",
-                msg,
+                "Conclusion & key takeaways",
+                "In conclusion, " + msg,
                 "\n".join(f["notes"] for t, f in findings),
                 ids,
                 "finding",
                 "closing",
             )
-            v.update(priority=95, section="Summary")
+            v.update(priority=95, section="Conclusion", keepHeadline=True)
 
 
 def balance(result):
@@ -460,23 +786,28 @@ def balance(result):
     slides = result["outline"]
     result["briefing"] = True
     charts = 0
-    dot_next = False
-    limit = max(2, len(slides) // 3)
+    cycle_idx = 0
+    limit = max(3, (len(slides) * 2) // 3)
     for i, v in enumerate(slides):
         chart = v.get("chart")
         if v["type"] != "chart" or not chart:
             continue
         pts = chart["points"]
-        if charts < limit and (not i or slides[i - 1]["type"] != "chart"):
+        if TIME.match(chart.get("category", "")) or (charts < limit and (not i or slides[i - 1]["type"] != "chart")):
             charts += 1
             if not v.get("plotOverride") and v.get("plot") != "flow":
-                if TIME.match(chart.get("category", "")):
-                    v.update(plot="flow", plotOverride=True)
-                elif 2 <= len(pts) <= 8 and dot_next:
-                    v.update(plot="dot", plotOverride=True)
-                    dot_next = False
-                else:
-                    dot_next = True
+                all_pos = all(p["value"] > 0 for p in pts)
+                is_time = bool(TIME.match(chart.get("category", "")))
+                is_comp = "composition" in v.get("title", "").lower() or chart.get("name") == "Records"
+                if is_time:
+                    v.update(plot="line" if len(pts) >= 4 else "flow", plotOverride=True)
+                elif is_comp and all_pos and 2 <= len(pts) <= 6:
+                    chosen = "donut" if cycle_idx % 2 else "pie"
+                    cycle_idx += 1
+                    v.update(plot=chosen, plotOverride=True)
+                elif 2 <= len(pts) <= 8:
+                    chosen = "dot" if len(pts) == 2 or chart["name"].startswith(("Average ", "Median ")) else "bar"
+                    v.update(plot=chosen, plotOverride=True)
             continue
         if len(pts) <= 12 and (
             not v["bullets"]

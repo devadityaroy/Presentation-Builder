@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="Media/annotated_image.png" alt="AutoDeck Studio home screen with a ribbon graphic, the heading “What’s your story?” and a box for a brief or files" width="100%">
-</p>
-
 # AutoDeck Studio
 
 **Turn a spreadsheet, a set of documents or a short brief into a presentation you can check, edit and export.**
@@ -47,7 +43,7 @@ The launcher creates a virtual environment, installs dependencies, copies `backe
 
 ### Try it in a minute
 
-1. Choose **Attach files** and pick `samples/Sales.xlsx`.
+1. Choose **Attach files** and pick `samples/Sales.xlsx`. Use **Presentation settings** to change slide count, writing mode or imagery.
 2. Choose **Plan presentation** and review the storyboard.
 3. Choose **Build & inspect**.
 4. Press **Present**, or open **Export**.
@@ -88,6 +84,12 @@ Set `AUTODECK_SKIP_OLLAMA=1` to stop the launcher from starting Ollama.
 ### Optional: cloud writing and images
 
 Add `NVIDIA_API_KEY` or `GEMINI_API_KEY` to `backend/.env` and restart. Provider fees and quotas may apply. Never commit this file.
+
+### Photos and motion
+
+AutoDeck selects local photos by topic and uses template artwork when the subject is unfamiliar. Selecting a gallery template applies its cover photo and layout. Uploaded photos and provider-generated artwork take priority. Both PowerPoint downloads include the artwork. Editable PowerPoint keeps text and data editable over a composed photo layer. Visual PowerPoint preserves the exact web typography as rendered slide images. Choose **No extra images** in presentation settings to keep only source images. If a cloud photo request fails, AutoDeck reports the issue and tries relevant local photos. The picture editor also offers an optional vector fallback.
+
+Illustrated slides can pan or zoom in Present and offline HTML. Reduced motion disables the effect. Photos stay still in PowerPoint, PDF and PNG. Share links may use smaller photos to meet URL length limits. Use HTML for the full-size files.
 
 ## Tips
 

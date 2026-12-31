@@ -1,3 +1,4 @@
+import { headerArt } from "./artwork.js";
 import { Editorial } from "./Editorial";
 import { Cover, tokens, art, themes } from "./Library";
 import { matchArt } from "./plan";
@@ -108,18 +109,30 @@ export function Canvas({ p, v, play = false, mini = false }) {
       animationDuration: fx.transition.duration * 1000,
       animationBegin: fx.transition.delay * 1000,
     };
-  const skin = theme || {
+  const baseSkin = theme || {
     ...themes[0],
     paper: "#ffffff",
     text: "#182236",
     accent: color(0),
     font: "sans",
   };
-  const image = v.image || matchArt(v.title + " " + v.message) || skin.image;
-  if (t === "title" && theme)
+  const skin = v.paper || v.accent
+    ? {
+        ...baseSkin,
+        paper: v.paper || baseSkin.paper,
+        accent: v.accent || baseSkin.accent,
+        text: v.paper
+          ? (parseInt((v.paper || "#000").replace("#",""), 16) > 0x7fffff ? "#182236" : "#f8fafc")
+          : baseSkin.text,
+      }
+    : baseSkin;
+  const image = v.image || (t === "title" && theme?.image) || matchArt(v.title + " " + v.message) || skin.image;
+  if (t === "title")
     return (
       <Cover
-        t={theme}
+        t={skin}
+        slide={v}
+        folio={skin.category}
         title={v.title}
         sub={v.message}
         image={image}
@@ -133,10 +146,12 @@ export function Canvas({ p, v, play = false, mini = false }) {
       }
       style={{
         ...tokens(skin),
+        ...(v.paper ? { background: skin.paper, color: skin.text } : {}),
         fontFamily: theme ? "inherit" : p.theme.minor || "inherit",
       }}
     >
       <div className="wash" />
+      {headerArt(p,v) && <img alt="" className="header-art" src={headerArt(p,v)}/>}
       {t === "image" && (
         <img src={art(image)} className="sidepic" alt={image} />
       )}

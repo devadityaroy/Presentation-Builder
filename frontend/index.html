@@ -1,9 +1,50 @@
 <!doctype html>
 <html lang="en">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  /><title>AutoDeck Studio</title>
-  <div id="root"></div>
-  <script type="module" src="/src/main.jsx"></script>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="/autodeck.svg" type="image/svg+xml" />
+    <link rel="preload" href="/folio.webp" as="image" />
+    <title>AutoDeck Studio</title>
+    <style>
+      body {
+        margin: 0;
+        background: #090909;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 16px;
+        color: #eee;
+        background: #090909;
+        font: 600 16px system-ui;
+      }
+      #boot img {
+        width: 54px;
+        animation: breathe 1.2s ease-in-out infinite alternate;
+      }
+      @keyframes breathe {
+        to {
+          opacity: 0.45;
+          transform: translateY(-5px);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot img {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="boot" role="status">
+        <img alt="" src="/autodeck.svg" />Loading AutoDeck…
+      </div>
+    </div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
 </html>

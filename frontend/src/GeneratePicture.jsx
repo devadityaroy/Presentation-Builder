@@ -3,6 +3,7 @@ import { studio } from "./studioApi";
 
 export function GeneratePicture({ apply, preferred }) {
   const [provider, select] = useState(preferred || "nvidia");
+  const [vectorFallback, allowVector] = useState(false);
   const [subject, describe] = useState("");
   const [image, preview] = useState("");
   const [error, fail] = useState("");
@@ -11,12 +12,13 @@ export function GeneratePicture({ apply, preferred }) {
   useEffect(() => () => controller.current?.abort(), []);
   async function generate() {
     fail("");
+    preview("");
     wait(true);
     const c = (controller.current = new AbortController());
     try {
       const data = await studio(
         "illustration",
-        { provider, subject },
+        { provider, subject, vectorFallback },
         null,
         c.signal,
       );
@@ -47,9 +49,18 @@ export function GeneratePicture({ apply, preferred }) {
         disabled={busy}
         onChange={(e) => describe(e.target.value)}
       />
+      <label>
+        <input
+          type="checkbox"
+          checked={vectorFallback}
+          disabled={busy}
+          onChange={(e) => allowVector(e.target.checked)}
+        />
+        Allow vector art if photography is unavailable
+      </label>
       <small>
-        Only this description and photo styling go to {provider.toUpperCase()}.
-        Fees may apply.
+        Only this description and style instructions go to{" "}
+        {provider.toUpperCase()}. Fees may apply.
       </small>
       <button
         className="soft"

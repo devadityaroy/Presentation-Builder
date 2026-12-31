@@ -1,5 +1,6 @@
 // Coordinates in PowerPoint points on a 960 × 540 page. Both renderers use
 // these boxes, including the footprint of each editable exhibit.
+import { photoSource } from "./artwork.js";
 import { heatColor, paints, placement } from "./design.js";
 
 const box = (x, y, w, h) => ({ x, y, w, h });
@@ -53,18 +54,24 @@ function grid(v, area, scale) {
   );
   const total = weights.reduce((a, b) => a + b, 0);
   const widths = weights.map((k) => (area.w * k) / total);
-  let size = toHalf((rows.length > 8 || cols > 8 ? 14 : 16) * scale);
+  let size = toHalf((rows.length > 8 || cols > 8 ? 13 : 16) * scale);
+  const pad = rows.length > 8 ? 5 : 9;
   let heights;
   while (true) {
     heights = rows.map(
       (row) =>
-        9 +
-        1.22 *
+        pad +
+        1.18 *
           size *
-          Math.max(...row.map((cell, j) => lines(cell, widths[j] - 14, size))),
+          Math.max(...row.map((cell, j) => lines(cell, widths[j] - 12, size))),
     );
-    if (heights.reduce((a, b) => a + b, 0) <= area.h || size <= 12) break;
+    if (heights.reduce((a, b) => a + b, 0) <= area.h || size <= 8.5) break;
     size -= 0.5;
+  }
+  const usedH = heights.reduce((a, b) => a + b, 0);
+  if (usedH > area.h) {
+    const ratio = area.h / usedH;
+    heights = heights.map((h) => h * ratio);
   }
   const extra =
     Math.max(0, area.h - heights.reduce((a, b) => a + b, 0)) / rows.length;
@@ -144,24 +151,17 @@ export function meetingLayout(p, v) {
   const { paper, ink, accent } = paints(style, v);
   const { plot } = placement(style, v);
   const end = v.type === "opening" || v.type === "closing";
-  const asset =
-    (end || v.type === "image") && p.settings.corpus?.assets?.[v.asset];
+  const asset = photoSource(p,v);
   // Retain the specialised timeline, dot matrix and sparkline renderers.
   if (
-    (end && !asset && v.trace) ||
+    (end && v.trace) ||
     (v.type === "statistic" && v.dots) ||
     ["timeline", "relationships", "process"].includes(v.type)
   )
     return null;
 
   const page = p.slides.indexOf(v) + 1 || v.number || 1;
-  const label = v.sourceLine || "";
-  const source =
-    label.length > 100
-      ? label.split(" / ")[0].length > 75
-        ? "Sources in speaker notes"
-        : label.split(" / ")[0] + " · See speaker notes"
-      : label;
+  const source = "";
   const layout = { paper, ink, accent, page, source, texts: [] };
   const scale = v.fit || 1;
   const heading = (v.titleScale || 1) * scale,
@@ -242,11 +242,22 @@ export function meetingLayout(p, v) {
     const y = dense ? 44 : Math.max(50, 235 - h);
     text("h2", v.title, box(x, y, w, h), size, { color: accent, bold: true });
     const start = y + h + (dense ? 15 : 28);
+    const kpiSpace = v.kpis?.length ? 68 : 0;
     paragraphs(
-      box(x, start, w, 493 - start),
-      dense ? 17 : Math.min(size / 1.28, v.message.length < 50 ? 30 : 23),
+      box(x, start, w, Math.max(80, 490 - start - kpiSpace)),
+      dense ? 16 : Math.min(size / 1.28, v.message.length < 50 ? 30 : 23),
       false,
     );
+    if (v.kpis?.length) {
+      const kpis = v.kpis.slice(0, 3);
+      const kw = (w - (kpis.length - 1) * 10) / kpis.length;
+      const ky = 428;
+      layout.kpis = kpis.map((k, idx) => ({
+        ...box(x + idx * (kw + 10), ky, kw, 56),
+        label: String(k.label || ""),
+        value: String(k.value || ""),
+      }));
+    }
     layout.footerX = asset ? x : 32;
     if (asset && source.length > 52) layout.source = "Sources in speaker notes";
     return layout;
@@ -282,7 +293,8 @@ export function meetingLayout(p, v) {
     paragraphs(box(32, top, 896, intro), 17, false);
     const y = Math.max(top + intro, ...layout.texts.map((t) => t.y + t.h + 10));
     const pair = companionChart(v);
-    const h = Math.min(492 - y, Math.max(224, v.matrix.length * 64));
+    const availH = Math.max(120, 488 - y);
+    const h = Math.min(availH, Math.max(180, v.matrix.length * 46));
     layout.table = grid(v, box(32, y, pair ? 450 : 896, h), scale);
     if (pair) {
       band(
@@ -290,9 +302,9 @@ export function meetingLayout(p, v) {
         box(502, y, 426, 34),
       );
       layout.chart = {
-        ...box(502, y + 42, 426, h - 42),
+        ...box(502, y + 42, 426, Math.max(100, h - 42)),
         data: pair,
-        plot: "bar",
+        plot: v.companionPlot || "bar",
       };
     }
   } else if (v.type === "chart" && v.chart) {
@@ -332,7 +344,7 @@ export function meetingLayout(p, v) {
     layout.image = {
       ...box(v.alternate ? 32 : 554, top, 374, space),
       data: asset,
-      cover: v.asset.startsWith("illustration-"),
+      cover: !v.asset || v.asset.startsWith("illustration-"),
     };
     paragraphs(box(v.alternate ? 434 : 32, top, 494, space), 18);
   } else if (v.type === "statistic" && v.emphasis) {

@@ -17,6 +17,11 @@ function inspect(el, v) {
   ];
   const meeting = el.classList.contains("meeting");
   const margin = page.width * (meeting ? 0.032 : 0.041);
+  // Covers reserve separate folios above and below the copy, even on full-bleed photos.
+  const cover = el.classList.contains("designed");
+  const safeTop = cover ? page.top + page.width * .075 : body.top;
+  const safeBottom = cover ? page.top + page.width * (el.classList.contains("horizon")
+    ? (el.matches(".dense-cover,:has(.cover-kpis)") ? .385 : .316) : .49) : body.bottom;
   const boxes = nodes.map((x) => x.getBoundingClientRect());
   if (ratio(el.dataset.ink, el.dataset.paper) < 4.5)
     problems.add("Low text contrast");
@@ -38,8 +43,8 @@ function inspect(el, v) {
     if (
       b.left < page.left + inset ||
       b.right > page.right - inset ||
-      b.top < body.top - 3 ||
-      b.bottom > body.bottom + 3
+      b.top < safeTop - 3 ||
+      b.bottom > safeBottom + 3
     )
       problems.add("Content outside the editorial grid");
     const node = nodes[i];
@@ -108,6 +113,7 @@ function auditDeck(p) {
     v.evidence.forEach((x) => used.add(x));
     if (
       i >= 2 &&
+      v.alternate === p.slides[i - 1].alternate &&
       v.type === p.slides[i - 1].type &&
       v.type === p.slides[i - 2].type &&
       v.plot === p.slides[i - 1].plot &&
@@ -195,6 +201,7 @@ export async function proof(
             "opening",
             "closing",
             "chart",
+            "table",
             "image",
             "statistic",
             "essay",

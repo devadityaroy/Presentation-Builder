@@ -108,22 +108,24 @@ export function carry(frame, jump, direction, slow = false) {
         0.4,
       );
   }
-  // Fade the outgoing paper independently, so the travelling object stays legible.
+  // Fade out all non-traveling elements of the outgoing slide quickly so slides never overlap.
+  for (const el of old.querySelectorAll(".ed-top, .ed-foot, .ed-body > *")) {
+    if (el !== src && !el.contains(src))
+      play(el, [{ opacity: 1 }, { opacity: 0 }], 0.26);
+  }
   play(
     old,
     [
-      { backgroundColor: getComputedStyle(old).backgroundColor },
-      { backgroundColor: "transparent" },
+      { backgroundColor: getComputedStyle(old).backgroundColor, opacity: 1 },
+      { backgroundColor: "transparent", opacity: 0 },
     ],
     0.62,
   );
-  for (const el of old.querySelectorAll(".ed-top,.ed-foot"))
-    play(el, [{ opacity: 1 }, { opacity: 0 }], 0.28);
   if (!graphic)
     play(
       old,
       [{ opacity: 1 }, { opacity: 0, transform: "translateX(" + x + "px)" }],
-      0.48,
+      0.42,
     );
   const copy = incoming.querySelector(".ed-lead");
   if (!graphic || !copy.contains(dest))
@@ -133,8 +135,8 @@ export function carry(frame, jump, direction, slow = false) {
         { opacity: 0, transform: "translateY(25px)" },
         { opacity: 1, transform: "none" },
       ],
-      0.59,
-      0.4,
+      0.56,
+      0.34,
     );
   for (const a of incoming.getAnimations({ subtree: true })) {
     if (a.animationName && a.effect?.target.closest("[data-visual]")) {

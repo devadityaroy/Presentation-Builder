@@ -1,3 +1,5 @@
+import themes from "./themes.json" with { type: "json" };
+
 export const leadership = {
   name: "Leadership Meet",
   category: "Business",
@@ -16,7 +18,7 @@ export const leadership = {
 
 export function artworkMode(engine, images) {
   if (images !== "auto") return images;
-  return engine === "nvidia" ? engine : "local";
+  return ["nvidia", "gemini"].includes(engine) ? engine : "local";
 }
 
 // Compose a direction from the contents. The gallery is only for manual overrides.
@@ -111,6 +113,90 @@ export function compose(slides, edition = 0) {
           : "The layout follows the length of the text and the relationships between ideas.",
   };
 }
+export function pickTemplate(result, brief = "") {
+  const slides = result.outline || [];
+  const text = [
+    brief,
+    slides[0]?.title || "",
+    ...(result.fieldIndex || []).slice(0, 40).map((f) => f.field || ""),
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (/\b(?:leadership meet|siemens)\b/i.test(brief)) {
+    return leadership;
+  }
+  const explicit = themes.find((t) =>
+    new RegExp(`\\b${t.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(
+      brief,
+    ),
+  );
+  if (explicit) return { ...explicit, adaptive: true, edition: 0 };
+
+  const pools = [
+    [
+      /\b(?:facility|asset|energy|kwh|condition|maintenance|operations|infrastructure|engineering|manufacturing|plant)\b/,
+      ["Blueprint", "Contour", "Vector", "Nordic", "Monograph"],
+    ],
+    [
+      /\b(?:finance|revenue|sales|profit|budget|ledger|cost|inr|usd|price|margin|cogs|discount)\b/,
+      ["Ledger", "Column", "Foundry", "Relay Black", "Summit"],
+    ],
+    [
+      /\b(?:housing|property|properties|real estate|bedroom|mortgage|apartment|villa)\b/,
+      ["Forma", "Canopy", "Summit", "Habitat", "Column"],
+    ],
+    [
+      /\b(?:hr|employee|attrition|salary|workforce|department|team|hiring|talent)\b/,
+      ["Tide", "Atlas", "Pulse", "Meridian", "Nordic"],
+    ],
+    [
+      /\b(?:tech|software|ai|machine learning|cloud|cyber|network|system)\b/,
+      ["Vector", "Signal", "Cosmos", "Circuit", "Blueprint"],
+    ],
+    [
+      /\b(?:education|school|college|student|faculty|timetable|campus|course|learning)\b/,
+      ["Chapter", "Habitat", "Atlas", "Workshop", "Monograph"],
+    ],
+    [
+      /\b(?:health|medical|clinical|hospital|patient|pharma)\b/,
+      ["Isotope", "Tide", "Nordic", "Fern", "Contour"],
+    ],
+    [
+      /\b(?:wedding|marriage|invitation|festival|event|party)\b/,
+      ["Spark", "Ritual", "Jubilee", "Midnight"],
+    ],
+  ];
+
+  // Use subject-specific fields first. A single "cost" or "sales" field
+  // should not turn a hospital or facilities report into a finance deck.
+  const [operations, finance, ...domains] = pools;
+  const matched = [...domains, operations, finance].find(([re]) => re.test(text.replaceAll("_"," ")))?.[1];
+  if (!matched) return firstDirection(slides);
+  const candidates = matched
+    .map((name) => themes.find((t) => t.name === name))
+    .filter(Boolean);
+
+  let id = 0;
+  for (const v of slides)
+    for (const ch of (v.title || "") + " " + (v.message || ""))
+      id = (Math.imul(id, 31) + ch.charCodeAt(0)) | 0;
+  const key = "autodeck.template." + id;
+  let edition = 0;
+  try {
+    edition = Number(localStorage.getItem(key)) || 0;
+    localStorage.setItem(key, String(edition + 1));
+  } catch {}
+  const picked = candidates[edition % candidates.length] || themes[0];
+  return {
+    ...picked,
+    name: "Adaptive · " + picked.name,
+    adaptive: true,
+    edition,
+    reason: `Matched ${picked.name} (${picked.category} · ${picked.layout}) to your workbook and brief.`,
+  };
+}
+
 export function firstDirection(slides, minimum = 0) {
   let id = 0;
   // Store a small counter per source signature. Never store the input text here.
@@ -154,21 +240,23 @@ export function placement(t, v) {
     else if (["orbit", "arch", "frame"].includes(layout)) plot = "dot";
     else if (plot !== "flow") plot = "bar";
   }
-  // The meeting export uses editable column and bar charts.
+  // The meeting export supports bar, column/flow, line, pie, donut, and dot charts.
   if (layout === "meeting" && !v.plotOverride && plot === "dot") plot = "bar";
+  // Negative values and a single slice cannot represent a composition.
+  if (["pie","donut"].includes(plot) && (points.length < 2 || points.some(p=>p.value<=0))) plot = "bar";
   const compact =
     points.length > 8 ||
     points.some((p) => p.label.length > 15) ||
     v.message.length > 135;
   const full =
     plot === "flow" &&
-    !v.bullets.length &&
+    !v.bullets?.length &&
     v.title.length < 65 &&
     v.message.length < 110 &&
     ["horizon", "poster", "grid"].includes(layout);
   const reverse =
     ["split", "arch", "stripe", "frame"].includes(layout) !== (plot === "dot");
-  const side = v.side || (full ? "wide" : reverse ? "left" : "right");
+  const side = v.side || (full ? "wide" : plot === "line" || plot === "flow" ? "right" : reverse ? "left" : "right");
   return { layout, plot, side, compact };
 }
 

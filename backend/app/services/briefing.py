@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from statistics import median
-from .analysis import cell, fmt, parse_value, point, profile, refs
+from .analysis import cell, correlations, fmt, parse_value, point, profile, refs
 from .ingest import image_data
 
 PRIVATE = re.compile(
@@ -510,12 +510,13 @@ def overview_findings(table, findings, index, add):
     ]
     rows = table["rows"]
     title = label(Path(table["file"]).stem).capitalize()
+    from .narrative import headline_kpi
     primary = usable[0]
     cat_summary = next(
         (
             f"{i['field'].replace('_', ' ')} ({i['distinct']} groups)"
             for i in fields
-            if 2 <= i["distinct"] <= 12 and not PRIVATE.search(label(i["field"]))
+            if 2 <= i["distinct"] <= 12 and not PRIVATE.search(label(i["field"])) and not any(f.get("summary") and f["metricName"] == i["field"] for f in usable)
         ),
         "",
     )
@@ -523,7 +524,9 @@ def overview_findings(table, findings, index, add):
     if cat_summary:
         opening_msg += f" Covers {len(rows):,} records across {cat_summary}."
     opening_bullets = [f["stat"] for f in usable[1:4] if len(f["stat"]) < 110]
-    add(
+    kpis = [dict(label="Records", value=f"{len(rows):,}")]
+    kpis.extend(k for f in usable[:2] if (k := headline_kpi(f)) and len(k["value"]) <= 18)
+    open_slide = add(
         title,
         opening_msg,
         primary["notes"],
@@ -531,7 +534,9 @@ def overview_findings(table, findings, index, add):
         "context",
         "opening",
         bullets=opening_bullets[:3],
-    )["priority"] = 100
+    )
+    open_slide["priority"] = 100
+    open_slide["kpis"] = kpis[:3]
     sectioned = defaultdict(list)
     for f in usable:
         key = next(
@@ -548,7 +553,8 @@ def overview_findings(table, findings, index, add):
     if bullets:
         exec_msg = primary["message"]
         if len(usable) > 1 and usable[-1]["stat"] not in exec_msg:
-            exec_msg = f"{exec_msg} {usable[-1]['stat']}"
+            if len(exec_msg) + len(usable[-1]["stat"]) < 255 and usable[-1]["stat"] not in bullets:
+                exec_msg += " " + usable[-1]["stat"]
         add(
             "Executive summary · Key findings",
             exec_msg[:260],
@@ -580,6 +586,7 @@ def overview_findings(table, findings, index, add):
         if g and 2 <= len(g["points"]) <= 7:
             by_axis[g["category"]].append(f)
     shared = max(by_axis.values(), key=len, default=[])
+    table_added = False
     if len(shared) >= 2:
         picked = shared[:4]
         axis = picked[0]["chart"]["category"]
@@ -603,6 +610,8 @@ def overview_findings(table, findings, index, add):
                 *[[k, *[lk[k] for lk in lookups]] for k in row_labels],
             ]
             last_chart = dict(picked[-1]["chart"], name=names[-1])
+            by_label = {point["label"]: point for point in last_chart["points"]}
+            last_chart["points"] = [by_label[label] for label in row_labels]
             if (
                 len(axis) <= 30
                 and len(names[-1]) <= 30
@@ -615,6 +624,68 @@ def overview_findings(table, findings, index, add):
                 tbl_slide["companion"] = last_chart
             tbl_slide["priority"] = 94
             tbl_slide["fields"] = [f["metricName"] for f in picked]
+            table_added = True
+    if not table_added:
+        # Cross-tabulate two clean categorical columns when numeric metrics don't share an axis.
+        from .analysis import profile as _profile, cell as _cell, point as _point
+        from collections import Counter as _Counter
+        from decimal import Decimal as _Decimal
+
+        cat_cols = [
+            c
+            for c in _profile(table)
+            if not c["numeric"]
+            and not c["identifier"]
+            and not PRIVATE.search(label(c["name"]))
+            and 2 <= len(c["counts"]) <= 12
+            and max((len(k) for k in c["counts"]), default=0) <= 28
+        ]
+        if len(cat_cols) >= 2:
+            cat_cols.sort(key=lambda c: len(c["counts"]))
+            col_dim = cat_cols[0]
+            row_dim = next(
+                (c for c in cat_cols[1:] if len(c["counts"]) >= 3),
+                cat_cols[1],
+            )
+            col_vals = [k for k, _ in col_dim["counts"].most_common(4)]
+            row_vals = [k for k, _ in row_dim["counts"].most_common(7)]
+            counts = _Counter(
+                (_cell(r, row_dim["i"]), _cell(r, col_dim["i"])) for r in rows
+            )
+            matrix = [[row_dim["name"][:24], *[v[:18] for v in col_vals], "Total"]]
+            comp_pts = []
+            for rv in row_vals:
+                row_counts = [counts[(rv, cv)] for cv in col_vals]
+                row_total = row_dim["counts"][rv]
+                matrix.append([rv[:24], *[f"{n:,}" for n in row_counts], f"{row_total:,}"])
+                comp_pts.append(
+                    _point(
+                        rv[:22],
+                        _Decimal(row_total),
+                        "",
+                        [r for r in rows if _cell(r, row_dim["i"]) == rv],
+                    )
+                )
+            tbl_slide = add(
+                f"{row_dim['name']} breakdown by {col_dim['name'].lower()}",
+                f"Cross-tabulates {len(row_vals)} {row_dim['name'].lower()} groups across {len(col_vals)} {col_dim['name'].lower()} values ({len(rows):,} records).",
+                f"{row_dim['name']} vs {col_dim['name']} record counts across {len(rows):,} rows.",
+                refs(rows),
+                "comparison",
+                "table",
+                bullets=[
+                    f"Top {row_dim['name'].lower()}: {row_vals[0]} ({row_dim['counts'][row_vals[0]]:,} records).",
+                    f"Top {col_dim['name'].lower()}: {col_vals[0]} ({col_dim['counts'][col_vals[0]]:,} records).",
+                ],
+            )
+            tbl_slide["matrix"] = matrix
+            tbl_slide["companion"] = {
+                "name": "Records",
+                "category": row_dim["name"],
+                "points": comp_pts,
+            }
+            tbl_slide["priority"] = 94
+            tbl_slide["fields"] = [row_dim["name"], col_dim["name"]]
 
     paired = False
     image_used = False
@@ -635,17 +706,22 @@ def overview_findings(table, findings, index, add):
         ):
             pair = usable[j : j + 2]
             paired = True
+            pair_bullets = [a["stat"] for a in pair]
+            pair_msg = f["message"]
+            pair_kpis = [k for a in pair if (k := headline_kpi(a)) and len(k["value"]) <= 18]
             item = add(
                 label(f["metricName"]).capitalize()
                 + " and "
                 + label(pair[1]["metricName"]),
-                f["message"],
+                pair_msg[:280],
                 "\n".join(a["notes"] for a in pair),
                 refs(rows),
                 "comparison",
                 "comparison",
-                bullets=[a["stat"] for a in pair],
+                bullets=pair_bullets[:4],
             )
+            if pair_kpis:
+                item["kpis"] = pair_kpis[:3]
         else:
             layout = (
                 "chart"
@@ -653,19 +729,12 @@ def overview_findings(table, findings, index, add):
                 else "statistic" if f["emphasis"] else "essay"
             )
             essay_bullets = list(f.get("bullets") or [])
-            if layout == "essay" and not essay_bullets:
-                if f["stat"] and f["stat"] not in f["message"]:
-                    essay_bullets.append(f["stat"])
-                if f["notes"]:
-                    first_note = f["notes"].split(".")[0].strip()
-                    if first_note and first_note not in f["message"] and len(first_note) < 120:
-                        essay_bullets.append(first_note + ".")
-                if f.get("chart") and f["chart"].get("points"):
-                    pts = f["chart"]["points"]
-                    essay_bullets.append(
-                        f"Top group: {pts[0]['label']} ({pts[0]['display']})."
-                    )
-                essay_bullets = essay_bullets[:3]
+            if f["stat"] not in f["message"] and f["stat"] not in essay_bullets and len(essay_bullets) < 3:
+                essay_bullets.append(f["stat"])
+            essay_bullets = essay_bullets[:3]
+            slide_kpis = []
+            if layout == "essay" and (k := headline_kpi(f)):
+                slide_kpis.append(k)
             item = add(
                 headline,
                 f["message"],
@@ -677,6 +746,8 @@ def overview_findings(table, findings, index, add):
                 f["emphasis"],
                 bullets=essay_bullets,
             )
+            if slide_kpis:
+                item["kpis"] = slide_kpis[:3]
             if layout == "essay" and not image_used and len(essay_bullets) <= 3:
                 item["pictureHint"] = "team"
                 image_used = True
@@ -684,6 +755,24 @@ def overview_findings(table, findings, index, add):
         item["fields"] = (
             [f["metricName"], pair[1]["metricName"]] if paired else [f["metricName"]]
         )
+    corrs = correlations(table, [c for c in profile(table) if any(f.get("summary") and f["metricName"] == c["name"] for f in usable)])
+    if corrs:
+        corr_bullets = [
+            f"{label(a)} vs {label(b)}: r = {r:+.2f} ({'positive' if r > 0 else 'inverse'} correlation across {n:,} pairs)."
+            for _, r, a, b, n in corrs
+        ]
+        _, top_r, top_a, top_b, top_n = corrs[0]
+        rel = add(
+            f"Relationship: {label(top_a)} & {label(top_b)}",
+            f"Across {top_n:,} records, {label(top_a)} and {label(top_b)} show a {'positive' if top_r > 0 else 'negative'} correlation (r = {top_r:+.2f}).",
+            "Pearson correlation computed on complete numeric pairs. Correlation does not imply causation.",
+            refs(rows),
+            "comparison",
+            "essay",
+            bullets=corr_bullets,
+        )
+        rel["priority"] = 88
+        rel["fields"] = [top_a, top_b]
     blank = sum(a["missing"] for a in fields)
     last = usable[-1]
     if len(usable) >= 4:
@@ -711,8 +800,8 @@ def overview_findings(table, findings, index, add):
         closing_bullets.append(
             f"Data quality check: {blank:,} blank cells detected across {len(fields)} fields."
         )
-    add(
-        "Summary & key takeaways",
+    closing_slide = add(
+        "Conclusion & key takeaways",
         primary["stat"]
         + " "
         + (
@@ -725,5 +814,8 @@ def overview_findings(table, findings, index, add):
         "finding",
         "closing",
         bullets=closing_bullets[:3],
-    )["priority"] = 100
+    )
+    closing_slide["priority"] = 100
+    closing_slide["keepHeadline"] = True
+    closing_slide["kpis"] = kpis[:3]
     return True

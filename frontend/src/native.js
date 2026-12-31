@@ -1,8 +1,20 @@
+import { photoSource, headerArt, embedPhoto } from "./artwork.js";
 import { meetingSlide } from "./meetingNative.js";
 import { savePowerPoint } from "./powerMotion.js";
-import { placement, paints, heatColor } from "./design.js";
+import { placement, paints, heatColor, ratio } from "./design.js";
 import PowerPoint from "pptxgenjs";
 const num = (v) => Number(String(v ?? "").replace(/[₹$,£€% ]/g, "")) || 0;
+
+function tableColumnWidths(grid, totalW) {
+  const n = grid[0].length;
+  const weights = grid[0].map((_, j) =>
+    Math.sqrt(
+      Math.min(60, Math.max(5, ...grid.map((r) => String(r[j] ?? "").length))),
+    ),
+  );
+  const sum = weights.reduce((a, b) => a + b, 0) || 1;
+  return weights.map((w) => Number(((totalW * w) / sum).toFixed(3)));
+}
 // Faithful web snapshots and native PowerPoint objects are different export choices.
 export async function editable(p, photo, blob = false) {
   const deck = new PowerPoint();
@@ -23,7 +35,7 @@ export async function editable(p, photo, blob = false) {
           y,
           w,
           h,
-          fontFace: "Arial",
+          fontFace: size >= 24 && style.font === "serif" ? "Georgia" : "Arial",
           fontSize: size,
           color,
           margin: 0,
@@ -32,11 +44,23 @@ export async function editable(p, photo, blob = false) {
           ...extra,
         });
     };
+    const photoPage = v.editorial ? photoSource(p,v) : null;
+    if (typeof document !== "undefined" && (t === "title" || (photoPage && (style.layout !== "meeting" || v.trace)))) {
+      const { templateSlide } = await import("./templateNative.jsx");
+      if (await templateSlide(slide,p,v)) continue;
+    }
+    const banner = headerArt(p,v);
+    if (banner && typeof document !== "undefined") {
+      const data = await embedPhoto(banner);
+      const img = new Image();
+      img.src = data;
+      await img.decode();
+      slide.addImage({data, x:9.65,y:0.05,w:img.naturalWidth/img.naturalHeight*.46,h:.46,
+        sizing:{type:"cover",w:2.85,h:.46},objectName:"Template photo"});
+    }
     if (v.editorial) {
       if (await meetingSlide(slide, p, v)) continue;
-      const visual =
-        (t === "opening" || t === "closing" || t === "image") &&
-        p.settings.corpus.assets[v.asset];
+      const visual = await embedPhoto(photoPage);
       const opening = t === "opening" || t === "closing";
       const face = style.font === "serif" ? "Georgia" : "Arial";
       const { layout, side, plot } = placement(style, v);
@@ -47,18 +71,20 @@ export async function editable(p, photo, blob = false) {
       const leadership = style.adaptive && style.name === "Leadership";
       const chart = t === "chart" && v.chart;
       const page = p.slides.indexOf(v) + 1;
-      const footer =
-        v.sourceLine?.length > (opening ? 58 : 96)
-          ? v.sourceLine.split(" / ")[0] + " · See speaker notes"
-          : v.sourceLine;
+      const footer = "";
       if (!opening) {
+        const round = ["poster","orbit","photo"].includes(layout);
+        slide.addShape(round ? "ellipse" : "rect", {
+          x:.8,y:.33,w:layout==="horizon"?.42:.14,h:layout==="horizon"?.055:.14,
+          fill:{color:highlight},line:{transparency:100},
+        });
         text(
           v.section ||
             p.settings.knowledge?.overview?.subject ||
             p.slides[0].title,
-          0.8,
+          1.34,
           0.24,
-          10,
+          banner ? 8 : 9.6,
           0.3,
           11,
           { color: fg, bold: true },
@@ -97,6 +123,7 @@ export async function editable(p, photo, blob = false) {
         slide.addNotes([v.notes, v.sourceLine].filter(Boolean).join("\n"));
       };
       if (t === "table" && v.matrix?.length) {
+        const tableHead = ratio("#" + highlight,"#ffffff") >= 4.5 ? "FFFFFF" : "111111";
         const grid = v.matrix,
           n = grid[0].length;
         const max = v.heat
@@ -105,62 +132,151 @@ export async function editable(p, photo, blob = false) {
               ...grid.slice(1).flatMap((r) => r.slice(1, -1).map(Number)),
             )
           : 1;
-        text(v.title, 0.8, 0.72, 11.7, 0.97, v.title.length > 55 ? 25 : 31, {
+        text(v.title, 0.8, 0.65, 11.7, 0.88, v.title.length > 55 ? 24 : 30, {
           bold: true,
           color: leadership ? highlight : fg,
         });
         text(
           v.message,
           0.8,
-          1.78,
+          1.58,
           11.68,
-          0.86,
-          v.message.length > 160 ? 15 : 18,
+          0.74,
+          v.message.length > 160 ? 14 : 17,
           { color: fg, valign: "top" },
         );
-        const rowH = Math.min(0.8, 3.76 / grid.length);
-        const widths =
-          n === 2
-            ? [6.9, 4.8]
-            : n === 3
-              ? [2.75, 6.2, 2.75]
-              : n === 4
-                ? [1.8, 2.75, 3.15, 4]
-                : undefined;
-        const largest = Math.max(...grid.flat().map((s) => String(s).length));
+        const hasBullets = Boolean(v.bullets?.length);
+        if (hasBullets) {
+          text(
+            v.bullets.slice(0, 3).map((b) => "• " + b).join("\n"),
+            0.8,
+            2.34,
+            11.68,
+            0.78,
+            13,
+            { color: fg, valign: "top", paraSpaceAfter: 4 },
+          );
+        }
+        const pair =
+          v.companion?.points?.length &&
+          !v.heat &&
+          grid.length <= 8 &&
+          n <= 5
+            ? v.companion
+            : null;
+        const tableY = hasBullets ? 3.18 : 2.52;
+        const maxH = 6.72 - tableY;
+        const tableW = pair ? 6.25 : 11.7;
+        const rowH = Math.min(0.76, maxH / grid.length);
+        const widths = tableColumnWidths(grid, tableW);
+        const largest = Math.max(
+          ...grid.flat().map((s) => String(s ?? "").length),
+        );
         const rows = grid.map((row, i) =>
           row.map((value, j) => {
             const hot = v.heat && i > 0 && j > 0 && j < n - 1;
             const fill = hot
               ? heatColor(Number(value), max).slice(1)
               : !i
-                ? "007979"
-                : i % 2
-                  ? "17234B"
-                  : "10193C";
+                ? highlight : theme.paper.slice(1);
             return {
-              text: String(value),
+              text: String(value ?? ""),
               options: {
                 fill: { color: fill },
-                color: hot ? "041937" : "FFFFFF",
+                color: hot ? "041937" : i ? fg : tableHead,
                 bold: !i || !j || v.heat,
-                align: v.heat || (j === n - 1 && n === 2) ? "center" : "left",
+                align: v.heat ? "center" : j && grid.slice(1).every(row => /^[₹€$£¥+,.%\d –-]+$/.test(row[j])) ? "right" : "left",
               },
             };
           }),
         );
         slide.addTable(rows, {
           x: 0.8,
-          y: 2.88 + (3.76 - grid.length * rowH) * 0.25,
-          w: 11.7,
+          y: tableY + Math.max(0, (maxH - grid.length * rowH) * 0.15),
+          w: tableW,
           colW: widths,
           rowH,
           autoPage: false,
           fontFace: "Arial",
-          fontSize: largest > 50 || grid.length > 8 ? 13 : n > 10 ? 14 : 16,
+          fontSize:
+            largest > 50 || grid.length > 8 ? 12 : n > 6 || pair ? 13 : 15,
           valign: "middle",
-          margin: [0.035, 0.12, 0.035, 0.12],
-          border: { pt: 0.65, color: "3D5070" },
+          margin: [3, 8, 3, 8],
+          border: { pt: 0.5, color: highlight },
+        });
+        if (pair) {
+          slide.addChart(
+            "bar",
+            [
+              {
+                name: pair.name,
+                labels: pair.points.map((pt) => pt.label),
+                values: pair.points.map((pt) => pt.value),
+              },
+            ],
+            {
+              x: 7.25,
+              y: tableY,
+              w: 5.25,
+              h: Math.min(maxH, 3.6),
+              barDir: "bar",
+              showTitle: true,
+              title:
+                (pair.name || pair.title || "Series") +
+                (pair.category ? " by " + pair.category.toLowerCase() : ""),
+              titleColor: fg,
+              titleFontSize: 13,
+              catAxisLabelFontSize: 11,
+              catAxisOrientation: "maxMin",
+              catAxisLabelColor: fg,
+              valAxisHidden: false,
+              valAxisLineShow: false,
+              valAxisLabelColor: theme.paper.slice(1),
+              valAxisLabelFontSize: 8,
+              valGridLine: { style: "none" },
+              showLegend: false,
+              showValue: true,
+              dataLabelColor: fg,
+              dataLabelFontSize: 11,
+              dataLabelPosition: "outEnd",
+              chartColors: [highlight],
+            },
+          );
+        }
+        finish();
+        continue;
+      }
+      if (
+        ["process", "timeline", "relationships"].includes(t) &&
+        v.bullets?.length
+      ) {
+        text(v.title, 0.8, 0.68, 11.7, 0.9, v.title.length > 55 ? 25 : 31, {
+          bold: true,
+          color: leadership ? highlight : fg,
+        });
+        text(v.message, 0.8, 1.65, 11.7, 0.8, 17, { color: fg, valign: "top" });
+        const steps = v.bullets.slice(0, 4);
+        const gap = 0.22;
+        const cardW = (11.7 - gap * (steps.length - 1)) / steps.length;
+        steps.forEach((step, idx) => {
+          const cx = 0.8 + idx * (cardW + gap);
+          slide.addShape("roundRect", {
+            x: cx,
+            y: 2.75,
+            w: cardW,
+            h: 3.55,
+            rectRadius: 0.08,
+            fill: { color: theme.paper.slice(1) },
+            line: { color: highlight, width: 1.2 },
+          });
+          text(String(idx + 1).padStart(2, "0"), cx + 0.22, 2.95, 0.9, 0.5, 22, {
+            bold: true,
+            color: highlight,
+          });
+          text(step, cx + 0.22, 3.55, cardW - 0.44, 2.5, 15, {
+            color: fg,
+            valign: "top",
+          });
         });
         finish();
         continue;
@@ -244,7 +360,7 @@ export async function editable(p, photo, blob = false) {
         slide.addNotes([v.notes, v.sourceLine].filter(Boolean).join("\n"));
         continue;
       }
-      const vertical = chart && side !== "wide" && !v.bullets.length;
+      const vertical = chart && side !== "wide" && !v.bullets?.length;
       const reverse = vertical
         ? side === "left"
         : ["split", "arch", "frame"].includes(layout);
@@ -279,19 +395,21 @@ export async function editable(p, photo, blob = false) {
       if (["poster", "grid", "horizon"].includes(layout))
         slide.addShape("rect", {
           x: 0.8,
-          y: 0.42,
+          y: 0.58,
           w: 11.7,
           h: layout === "poster" ? 0.09 : 0.022,
           line: { transparency: 100 },
           fill: { color: fg },
         });
       const tall = paired || (opening && !trace);
+      const withKpis = v.kpis?.length && !chart && !trace && t !== "statistic";
+      const contentTop = withKpis ? 0.85 : tall ? 1.15 : 0.6;
       text(
         v.title,
         x,
-        tall ? 1.15 : 0.6,
+        contentTop,
         w,
-        tall ? 2.56 : 1.35,
+        withKpis ? 1.45 : tall ? 2.56 : 1.35,
         (tall ? (paired ? 33 : 45) : 30) * (v.titleScale || 1),
         {
           fontFace: face,
@@ -305,21 +423,26 @@ export async function editable(p, photo, blob = false) {
       text(
         v.message,
         x,
-        tall ? 3.83 : 2.05,
+        withKpis ? 2.42 : tall ? 3.83 : 2.05,
         w,
-        tall ? 1.5 : 0.93,
+        withKpis ? 1.25 : tall ? 1.5 : 0.93,
         (opening ? 20 : 17) * (v.bodyScale || 1),
         { color: fg, align, valign: tall ? "top" : "middle" },
       );
-      if (visual)
-        slide.addImage({
-          data: visual,
-          x: visualX,
-          y: 0.65,
-          w: 5.54,
-          h: 6.15,
-          sizing: { type: "contain", w: 5.54, h: 6.15 },
-        });
+      if (visual && v.asset?.startsWith("illustration-")) {
+        await picture(visualX, 0.76, 5.54, 5.98);
+      } else if (visual) {
+        let width=5.54, height=5.98;
+        if(typeof Image!=="undefined"){
+          const img=new Image();
+          img.src=visual;
+          await img.decode();
+          const scale=Math.min(width/img.naturalWidth,height/img.naturalHeight);
+          width=img.naturalWidth*scale;
+          height=img.naturalHeight*scale;
+        }
+        slide.addImage({data:visual,x:visualX+(5.54-width)/2,y:(7.5-height)/2,w:width,h:height});
+      }
       if (trace)
         slide.addChart(
           "line",
@@ -352,8 +475,20 @@ export async function editable(p, photo, blob = false) {
           },
         );
       if (chart) {
+        const chartPalette = (
+          style.palette || ["#00ebce", "#00bedc", "#009999", "#ec6602", "#f4b860"]
+        ).map((c) => c.replace(/^#/, ""));
+        const chartType =
+          plot === "pie"
+            ? "pie"
+            : plot === "donut"
+              ? "doughnut"
+              : plot === "line"
+                ? "line"
+                : "bar";
+        const isCircular = chartType === "pie" || chartType === "doughnut";
         slide.addChart(
-          "bar",
+          chartType,
           [
             {
               name: chart.name,
@@ -364,27 +499,44 @@ export async function editable(p, photo, blob = false) {
           {
             x: vertical ? (reverse ? 0.65 : 5.44) : 0.75,
             y: vertical ? 1 : 3.12,
-            w: vertical ? 7.24 : v.bullets.length ? 7 : 11.7,
+            w: vertical ? 7.24 : v.bullets?.length ? 7 : 11.7,
             h: vertical ? 5.35 : 3.68,
-            barDir: plot === "flow" ? "col" : "bar",
+            ...(chartType === "bar"
+              ? {
+                  barDir: plot === "flow" ? "col" : "bar",
+                  catAxisOrientation: plot === "flow" ? "minMax" : "maxMin",
+                }
+              : {}),
+            ...(chartType === "line"
+              ? { lineDataSymbol: "circle", lineDataSymbolSize: 7, lineSize: 2.5 }
+              : {}),
+            ...(isCircular ? { holeSize: chartType === "doughnut" ? 55 : 0 } : {}),
             showTitle: true,
-            title: chart.name + " by " + chart.category.toLowerCase(),
+            title:
+              (chart.name || chart.metric || v.title || "Series") +
+              (chart.category ? " by " + chart.category.toLowerCase() : ""),
             catAxisLabelFontSize: chart.points.length > 8 ? 11 : 13,
-            catAxisOrientation: plot === "flow" ? "minMax" : "maxMin",
-            valAxisHidden: true,
-            valGridLine: { style: "none" },
+            valAxisHidden: false,
+            valAxisLineShow: false,
+            valAxisLabelFontSize: isCircular || chartType === "line" ? 10 : 8,
+            valGridLine:
+              chartType === "line"
+                ? { color: "2A3B66", style: "dash" }
+                : { style: "none" },
             dataLabelFontBold: true,
-            dataLabelFontSize: 14,
-
+            dataLabelFontSize: isCircular ? 11 : 14,
             titleColor: fg,
             titleFontSize: 15,
-            showLegend: false,
-            showValue: true,
-            chartColors: [highlight],
+            showLegend: isCircular,
+            legendPos: "b",
+            legendColor: fg,
+            showValue: !isCircular,
+            showPercent: isCircular,
+            chartColors: isCircular ? chartPalette : [highlight],
             catAxisLabelColor: fg,
             valAxisLabelColor: fg,
-            dataLabelColor: fg,
-            dataLabelPosition: "outEnd",
+            dataLabelColor: isCircular ? "FFFFFF" : fg,
+            dataLabelPosition: isCircular ? "bestFit" : chartType === "line" ? "t" : "outEnd",
             dataLabelFormatCode:
               chart.points[0].unit === "%"
                 ? '0.##"%"'
@@ -429,13 +581,37 @@ export async function editable(p, photo, blob = false) {
           },
         );
       const bulletX = chart ? 8.12 : t === "statistic" ? 6.1 : x;
-      if (v.bullets.length)
+      if (withKpis) {
+        const kpis = v.kpis.slice(0, 3);
+        const kw = (w - (kpis.length - 1) * 0.16) / kpis.length;
+        kpis.forEach((k, idx) => {
+          const kx = x + idx * (kw + 0.16);
+          slide.addShape("roundRect", {
+            x: kx,
+            y: 3.83,
+            w: kw,
+            h: 0.85,
+            rectRadius: 0.08,
+            fill: { color: theme.paper.slice(1) },
+            line: { color: highlight, width: 1.1 },
+          });
+          text(String(k.label || "").toUpperCase(), kx + 0.12, 3.90, kw - 0.24, 0.24, 9, {
+            color: highlight,
+            bold: true,
+          });
+          text(String(k.value || ""), kx + 0.12, 4.16, kw - 0.24, 0.42, 14, {
+            color: fg,
+            bold: true,
+          });
+        });
+      }
+      if (v.bullets?.length)
         text(
           v.bullets.join("\n"),
           bulletX,
-          tall ? 5.42 : 3.22,
+          withKpis ? 4.83 : tall ? 5.42 : 3.22,
           visual ? 5.48 : 12.48 - bulletX,
-          tall ? 1.3 : 3.44,
+          withKpis ? 1.94 : tall ? 1.3 : 3.44,
           17,
           { color: fg, paraSpaceAfter: 10 },
         );
@@ -485,8 +661,9 @@ export async function editable(p, photo, blob = false) {
       18,
     );
     if (t === "diagram") {
-      const w = 11.7 / Math.min(4, v.bullets.length || 1);
-      v.bullets.slice(0, 4).forEach((b, i) => {
+      const bullets = v.bullets || [];
+      const w = 11.7 / Math.min(4, bullets.length || 1);
+      bullets.slice(0, 4).forEach((b, i) => {
         slide.addShape("chevron", {
           x: 0.75 + i * w,
           y: 3.5,
@@ -497,7 +674,7 @@ export async function editable(p, photo, blob = false) {
         });
         text(b, 1.05 + i * w, 3.6, w - 0.72, 1.75, 16, { align: "center" });
       });
-    } else if (v.bullets.length)
+    } else if (v.bullets?.length)
       text(
         v.bullets.join("\n"),
         0.75,

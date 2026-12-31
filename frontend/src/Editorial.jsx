@@ -1,6 +1,7 @@
 import { meetingLayout } from "./meeting.js";
 import React from "react";
-import { themes, tokens } from "./Library";
+import { Cover, themes, tokens } from "./Library";
+import { photoSource, headerArt } from "./artwork.js";
 import "./editorial.css";
 import { placement } from "./design";
 
@@ -45,7 +46,7 @@ function EvidenceTable({ v }) {
     >
       <tbody>
         {v.matrix.map((row, i) => (
-          <tr key={i}>
+          <tr key={i} style={{ "--j": i }}>
             {row.map((str, j) => {
               const paint =
                 v.heat && i > 0 && j > 0 && j < row.length - 1
@@ -67,6 +68,12 @@ function EvidenceTable({ v }) {
       </tbody>
     </table>
   );
+}
+function tickVisible(points, i, available, key) {
+  if (i === 0 || i === points.length - 1) return true;
+  const longest = Math.max(...points.map(p=>String(p[key]).length));
+  const stride = Math.max(1,Math.ceil((longest * 8 + 12) * points.length / available));
+  return i % stride === 0 && points.length - 1 - i >= stride;
 }
 function Flow({ chart }) {
   const points = chart.points,
@@ -135,7 +142,7 @@ function Flow({ chart }) {
               textAnchor="middle"
               fontSize={points.length > 10 ? 14 : 16}
             >
-              {p.label}
+              {tickVisible(points, j, 560, "label") ? p.label : ""}
             </text>
           </g>
         ))}
@@ -143,8 +150,131 @@ function Flow({ chart }) {
     </div>
   );
 }
+const PIE_PALETTE = [
+  "#00ebce",
+  "#00bedc",
+  "#009999",
+  "#ec6602",
+  "#f4b860",
+  "#7b61ff",
+];
+
+function PieChartSvg({ chart, donut, accent }) {
+  const points = chart.points.filter((p) => p.value > 0);
+  const total = points.reduce((s, p) => s + p.value, 0) || 1;
+  const cx = 135,
+    cy = 124,
+    r = 96,
+    ir = donut ? 54 : 0;
+  let angle = -Math.PI / 2;
+  const slices = points.map((p, i) => {
+    const frac = p.value / total;
+    const sweep = frac * Math.PI * 2;
+    const a1 = angle;
+    const a2 = angle + sweep;
+    angle = a2;
+    const large = sweep > Math.PI ? 1 : 0;
+    const x1 = cx + r * Math.cos(a1),
+      y1 = cy + r * Math.sin(a1);
+    const x2 = cx + r * Math.cos(a2),
+      y2 = cy + r * Math.sin(a2);
+    const ix1 = cx + ir * Math.cos(a2),
+      iy1 = cy + ir * Math.sin(a2);
+    const ix2 = cx + ir * Math.cos(a1),
+      iy2 = cy + ir * Math.sin(a1);
+    const d = ir
+      ? `M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} L ${ix1} ${iy1} A ${ir} ${ir} 0 ${large} 0 ${ix2} ${iy2} Z`
+      : `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`;
+    return {
+      ...p,
+      d,
+      pct: Math.round(frac * 100),
+      color: i === 0 && accent ? accent : PIE_PALETTE[i % PIE_PALETTE.length],
+    };
+  });
+  return (
+    <div className="ed-pie" data-visual="chart" data-check>
+      <div className="ed-axis">
+        <span>{chart.category}</span>
+        <span>{chart.name}</span>
+      </div>
+      <div className="ed-pie-wrap">
+        <svg viewBox="0 0 270 248" role="img" aria-label={chart.name}>
+          {slices.map((s, j) => (
+            <path key={j} d={s.d} fill={s.color} stroke="var(--paper)" strokeWidth="2">
+              <title>{`${s.label}: ${s.display} (${s.pct}%)`}</title>
+            </path>
+          ))}
+          {donut && (
+            <text x={cx} y={cy + 6} textAnchor="middle" fill="currentColor" fontSize="16" fontWeight="700">
+              {points.length} groups
+            </text>
+          )}
+        </svg>
+        <div className="ed-pie-legend">
+          {slices.map((s, j) => (
+            <div className="ed-pie-row" key={j}>
+              <i style={{ background: s.color }} />
+              <span data-copy>{s.label}</span>
+              <b data-copy>{s.display} ({s.pct}%)</b>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LineChartSvg({ chart, accent }) {
+  const points = chart.points;
+  const values = points.map((p) => p.value);
+  const min = Math.min(...values),
+    max = Math.max(...values);
+  const padMin = min === max ? min - 1 : min;
+  const span = max - padMin || 1;
+  const x = (i) => 50 + (points.length > 1 ? (i * 490) / (points.length - 1) : 245);
+  const y = (v) => 200 - ((v - padMin) / span) * 165;
+  const pts = points.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
+  const area = `${x(0).toFixed(1)},210 ${pts} ${x(points.length - 1).toFixed(1)},210`;
+  return (
+    <div className="ed-flow" data-visual="chart" data-check>
+      <div className="ed-axis">
+        <span>{chart.category}</span>
+        <span>{chart.name}</span>
+      </div>
+      <svg viewBox="-35 0 660 250" role="img" aria-label={chart.name}>
+        {[max, (max + padMin) / 2, padMin].map((n, k) => (
+          <g key={k}>
+            <text x="42" y={y(n) + 4} fontSize="13" fill="currentColor" textAnchor="end">
+              {Math.abs(n) > 999 ? (n / 1000).toFixed(1) + "k" : Number(n.toFixed(1))}
+            </text>
+            <line x1="50" x2="555" y1={y(n)} y2={y(n)} stroke="currentColor" opacity=".2" strokeDasharray="3 4" />
+          </g>
+        ))}
+        <polygon points={area} fill={accent || "var(--ink)"} opacity="0.16" />
+        <polyline fill="none" stroke={accent || "var(--ink)"} strokeWidth="3.5" points={pts} />
+        {points.map((p, i) => (
+          <g key={i}>
+            <title>{p.label} · {p.display}</title>
+            <circle cx={x(i)} cy={y(p.value)} r="5.5" fill={accent || "var(--ink)"} stroke="var(--paper)" strokeWidth="1.5" />
+            <text x={x(i)} y={Math.max(16, y(p.value) - 10)} fontSize="12" fontWeight="700" fill="currentColor" textAnchor="middle">
+              {tickVisible(points, i, 490, "display") ? p.display : ""}
+            </text>
+            <text x={x(i)} y="236" fontSize="13" fill="currentColor" textAnchor="middle">
+              {tickVisible(points, i, 490, "label") ? p.label : ""}
+            </text>
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
 function Bars({ chart, plot, accent }) {
   if (plot === "flow") return <Flow chart={chart} />;
+  if (plot === "line") return <LineChartSvg chart={chart} accent={accent} />;
+  if ((plot === "pie" || plot === "donut") && chart.points.every((p) => p.value > 0))
+    return <PieChartSvg chart={chart} donut={plot === "donut"} accent={accent} />;
   const { points, name, category } = chart;
   const min = Math.min(0, ...points.map((p) => p.value)),
     max = Math.max(0, ...points.map((p) => p.value)),
@@ -364,7 +494,7 @@ const position = ({ x, y, w, h }) => ({
   height: h / 5.4 + "%",
 });
 
-function Meeting({ page, scene, v }) {
+function Meeting({ page, scene, v, banner }) {
   const { paper, ink, accent, texts, image, table, chart, footerX = 32 } = page;
   return (
     <div
@@ -379,6 +509,7 @@ function Meeting({ page, scene, v }) {
       data-ink={ink}
       data-paper={paper}
     >
+      {banner && <img className="header-art" alt="" src={banner} />}
       <div className="ed-body" data-check>
         {image && (
           <img
@@ -402,6 +533,7 @@ function Meeting({ page, scene, v }) {
                 data-copy
                 style={{
                   ...position(item),
+                  "--j": i,
                   fontSize: item.size / 9.6 + "cqw",
                   fontWeight: item.bold ? 700 : 400,
                   color: item.color,
@@ -434,7 +566,10 @@ function Meeting({ page, scene, v }) {
             </colgroup>
             <tbody>
               {table.cells.map((row, i) => (
-                <tr key={i} style={{ height: table.heights[i] / 9.6 + "cqw" }}>
+                <tr
+                  key={i}
+                  style={{ height: table.heights[i] / 9.6 + "cqw", "--j": i }}
+                >
                   {row.map((cell, j) => (
                     <td
                       key={j}
@@ -452,6 +587,20 @@ function Meeting({ page, scene, v }) {
               ))}
             </tbody>
           </table>
+        )}
+        {page.kpis?.length > 0 && (
+          <div className="meeting-kpis">
+            {page.kpis.map((k, idx) => (
+              <div
+                key={idx}
+                className="meeting-kpi-card"
+                style={{ ...position(k), borderColor: accent }}
+              >
+                <small style={{ color: accent }}>{k.label}</small>
+                <strong data-copy style={{fontSize:Math.min(2.8, 18 / Math.max(1,String(k.value).length))+"cqw"}}>{k.value}</strong>
+              </div>
+            ))}
+          </div>
         )}
         {chart && (
           <div
@@ -471,9 +620,8 @@ function Meeting({ page, scene, v }) {
           </div>
         )}
       </div>
-      <div className="ed-foot" style={{ left: footerX / 9.6 + "%" }}>
+      <div className="ed-foot" style={{ left: footerX / 9.6 + "%", justifyContent: "flex-end", width: "auto", right: "3.2%" }}>
         <b>Page {page.page}</b>
-        <span>{page.source}</span>
       </div>
     </div>
   );
@@ -489,16 +637,26 @@ export function Editorial({ p, v, play }) {
     return (
       <Meeting
         page={meeting}
+        banner={headerArt(p,v)}
         v={v}
         scene={play && v.motion !== "none" ? " ed-live" : ""}
       />
     );
   const { layout, plot, side, compact: dense } = placement(t, v);
   const { paper, ink, accent } = paints(t, v);
-  const pic =
-    (cover || end || type === "image") && p.settings.corpus?.assets?.[v.asset];
+  const pic = photoSource(p,v);
+  const banner = headerArt(p,v);
   const count = p.previewCount || p.slides.length || p.settings.outline?.length;
-  const n = p.slides.indexOf(v) + 1 || v.number;
+  const n = (p.previewCount && v.number) || p.slides.indexOf(v) + 1 || v.number;
+  // Keep source pages and diagrams legible. Crop only decorative photography.
+  const decorative = !v.asset || v.asset.startsWith("illustration-") || v.asset.startsWith("upload-");
+  if (pic && decorative && (cover || end || type === "image") && (layout !== "meeting" || v.trace)) {
+    return <Cover t={layout === "meeting" ? {...t,layout:"split"} : t} slide={v} src={pic} title={v.title} sub={v.message}
+        folio={String(n).padStart(2,"0") + "　 /　 " + String(count).padStart(2,"0")}
+        play={play && v.motion !== "none"}>
+      {cover && v.trace ? <Trace trace={v.trace}/> : null}
+    </Cover>;
+  }
   const compact = v.fit || 1;
   const imprint =
     cover &&
@@ -537,8 +695,9 @@ export function Editorial({ p, v, play }) {
         type +
         scene +
         (pic ? " ed-photo" : "") +
+        (t.adaptive ? " adaptive-layout" : "") +
         (t.adaptive && t.name === "Leadership" ? " leadership" : "") +
-        (pic && v.asset.startsWith("illustration-")
+        (pic && v.asset?.startsWith("illustration-")
           ? " ed-illustrated" +
             (v.asset === "illustration-interior" ? " ed-reverse" : "")
           : "") +
@@ -580,6 +739,7 @@ export function Editorial({ p, v, play }) {
     >
       <div className="ed-sheet">
         <div className="ed-top">
+          {banner && <img className="header-art" alt="" src={banner} />}
           <span>
             {!cover &&
               (v.section ||
@@ -634,9 +794,28 @@ export function Editorial({ p, v, play }) {
             )}
             <h2 data-copy>{v.title}</h2>
             <p data-copy>{v.message}</p>
+            {v.kpis?.length > 0 && type !== "table" && (
+              <div className="ed-kpis" style={{"--columns":Math.min(3,v.kpis.length)}}>
+                {v.kpis.slice(0, 3).map((k, idx) => (
+                  <div className="ed-kpi-card" key={idx}>
+                    <small>{k.label}</small>
+                    <strong data-copy style={{fontSize:Math.min(2.8, 18 / Math.max(1,String(k.value).length))+"cqw"}}>{k.value}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
             {(visual || pic) && v.bullets.length > 0 && <Sequence v={v} />}
           </div>
-          {type === "table" && v.matrix && <EvidenceTable v={v} />}
+          {type === "table" && v.matrix && (
+            v.companion && !v.heat ? (
+              <div className="ed-table-pair">
+                <EvidenceTable v={v} />
+                <Bars chart={v.companion} plot={v.companionPlot || "bar"} accent={accent} />
+              </div>
+            ) : (
+              <EvidenceTable v={v} />
+            )
+          )}
           {imprint && <Imprint t={t} />}
           {cover && !pic && v.trace && <Trace trace={v.trace} />}
           {pic && <img data-visual="photo" src={pic} alt={v.title} />}
@@ -644,14 +823,6 @@ export function Editorial({ p, v, play }) {
             <Bars chart={v.chart} plot={plot} accent={accent} />
           )}
           {!visual && !pic && v.bullets.length > 0 && <Sequence v={v} />}
-        </div>
-        <div className="ed-foot">
-          <span>
-            {v.sourceLine?.length > 90
-              ? v.sourceLine.split(" / ")[0] + " · See speaker notes"
-              : v.sourceLine}
-          </span>
-          <i />
         </div>
       </div>
     </div>
